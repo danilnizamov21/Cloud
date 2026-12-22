@@ -5,17 +5,22 @@ import (
 	"errors"
 	"io"
 	"log"
+	"mime"
 	"mime/multipart"
 	"net/http"
 	"path"
 	"strings"
+	"time"
 	"uuid"
 
+	"cloud/internal/auth"
+	"cloud/internal/db"
 	"cloud/internal/storage"
 )
 
 type uploadHandler struct {
 	store storage.Store
+	repo  db.Repository
 	limit int64
 }
 
@@ -76,9 +81,29 @@ func (h uploadHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		uploadFailure(w, err)
 		return
 	}
+	contentType := http.DetectContentType(prefix[:n])
+	if contentType == "application/octet-stream" {
+		// Для HEIC, MOV и других форматов без сигнатуры в net/http.
+		contentType = mime.TypeByExtension(path.Ext(name))
+	}
+	mediaType, _, _ := strings.Cut(contentType, "/")
+	if mediaType != "image" && mediaType != "video" {
+		http.Error(w, "expected image or video", http.StatusUnsupportedMediaType)
+		return
+	}
+	ownerID := auth.CurrentUser(r.Context()).ID
 	id := uuid.NewV4()
 	if err := h.store.Save(id, file); err != nil {
 		uploadFailure(w, err)
+		return
+	}
+	item := db.MediaItem{
+		ID: id.String(), OwnerID: ownerID, StorageKey: id.String(),
+		OriginalName: name, MimeType: contentType, MediaType: mediaType,
+		SizeBytes: header.Size, Visibility: db.VisibilityAll, CreatedAt: time.Now().UTC(),
+	}
+	if err := h.repo.CreateMediaItem(r.Context(), item); err != nil {
+		uploadFailure(w, errors.Join(err, h.store.Remove(id)))
 		return
 	}
 
@@ -87,7 +112,7 @@ func (h uploadHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if err := json.NewEncoder(w).Encode(uploadResponse{
 		ID:           id,
 		OriginalName: name,
-		ContentType:  http.DetectContentType(prefix[:n]),
+		ContentType:  contentType,
 		Size:         header.Size,
 	}); err != nil {
 		log.Printf("write upload response: %v", err)

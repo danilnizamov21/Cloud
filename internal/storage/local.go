@@ -31,3 +31,11 @@ func (s *Local) Save(id uuid.UUID, src io.Reader) error {
 	}
 	return nil
 }
+
+func (s *Local) Remove(id uuid.UUID) error {
+	return os.Remove(filepath.Join(s.dir, id.String()))
+}
+
+func (s *Local) Open(id uuid.UUID) (io.ReadSeekCloser, error) {
+	return os.Open(filepath.Join(s.dir, id.String()))
+}

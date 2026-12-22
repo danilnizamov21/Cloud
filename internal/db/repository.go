@@ -1,0 +1,155 @@
+package db
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"time"
+)
+
+type Repository interface {
+	CreateUser(context.Context, User) error
+	RegisterUser(context.Context, User) (User, error)
+	GetUserByEmail(context.Context, string) (User, error)
+	ListUsers(context.Context) ([]User, error)
+	TrashMedia(ctx context.Context, id, actor string) error
+	TrashFolder(ctx context.Context, id, actor string) error
+	GetUser(context.Context, string) (User, error)
+	CreateFolder(context.Context, Folder) error
+	GetFolder(context.Context, string) (Folder, error)
+	SetFolderPermissions(ctx context.Context, folderID, actor string, userIDs []string) error
+	CreateMediaItem(context.Context, MediaItem) error
+	GetMediaItem(context.Context, string) (MediaItem, error)
+	ListActiveMedia(context.Context) ([]MediaItem, error)
+	SetMediaPermissions(ctx context.Context, mediaID, actor string, userIDs []string) error
+}
+
+type repository struct{ conn *sql.DB }
+
+func NewRepository(conn *sql.DB) Repository {
+	return &repository{conn: conn}
+}
+
+// Фиксированная точность и UTC сохраняют порядок дат при сравнении TEXT.
+func timestamp(t time.Time) string {
+	return t.UTC().Format("2006-01-02T15:04:05.000000000Z")
+}
+
+func optionalTimestamp(t *time.Time) any {
+	if t == nil {
+		return nil
+	}
+	return timestamp(*t)
+}
+
+func parseOptionalTime(s *string) (*time.Time, error) {
+	if s == nil {
+		return nil, nil
+	}
+	t, err := time.Parse(time.RFC3339Nano, *s)
+	return &t, err
+}
+
+func (r *repository) CreateFolder(ctx context.Context, f Folder) error {
+	if f.Visibility == "" {
+		f.Visibility = VisibilityAll
+	}
+	return withTx(ctx, r.conn, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `INSERT INTO folders (id, owner_id, parent_id, name, visibility, created_at)
+			VALUES (?, ?, ?, ?, ?, ?)`, f.ID, f.OwnerID, f.ParentID, f.Name, f.Visibility, timestamp(f.CreatedAt))
+		if err != nil {
+			return err
+		}
+		return folderPermissions.add(ctx, tx, f.ID, f.AllowedUserIDs)
+	})
+}
+
+func (r *repository) GetFolder(ctx context.Context, id string) (Folder, error) {
+	var f Folder
+	var deleted *string
+	var created string
+	var ids []byte
+	err := r.conn.QueryRowContext(ctx, `SELECT id, owner_id, parent_id, name, visibility, created_at, deleted_at,
+		(SELECT json_group_array(user_id ORDER BY user_id) FROM folder_permissions WHERE folder_id=folders.id)
+		FROM folders WHERE id=?`, id).Scan(&f.ID, &f.OwnerID, &f.ParentID, &f.Name, &f.Visibility, &created, &deleted, &ids)
+	if err != nil {
+		return Folder{}, err
+	}
+	if f.CreatedAt, err = time.Parse(time.RFC3339Nano, created); err != nil {
+		return Folder{}, err
+	}
+	if f.DeletedAt, err = parseOptionalTime(deleted); err != nil {
+		return Folder{}, err
+	}
+	err = json.Unmarshal(ids, &f.AllowedUserIDs)
+	return f, err
+}
+
+func (r *repository) CreateMediaItem(ctx context.Context, m MediaItem) error {
+	if m.Visibility == "" {
+		m.Visibility = VisibilityAll
+	}
+	return withTx(ctx, r.conn, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `INSERT INTO media_items
+			(id, owner_id, folder_id, storage_key, thumb_key, original_name, mime_type,
+			 media_type, size_bytes, taken_at, year_group, visibility, deleted_at, created_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			m.ID, m.OwnerID, m.FolderID, m.StorageKey, m.ThumbKey, m.OriginalName, m.MimeType,
+			m.MediaType, m.SizeBytes, optionalTimestamp(m.TakenAt), m.YearGroup, m.Visibility,
+			optionalTimestamp(m.DeletedAt), timestamp(m.CreatedAt))
+		if err != nil {
+			return err
+		}
+		return mediaPermissions.add(ctx, tx, m.ID, m.AllowedUserIDs)
+	})
+}
+
+const selectMedia = `SELECT id, owner_id, folder_id, storage_key, thumb_key,
+		original_name, mime_type, media_type, size_bytes, taken_at, year_group, visibility, deleted_at, created_at,
+		(SELECT json_group_array(user_id ORDER BY user_id) FROM media_permissions WHERE media_id=media_items.id)
+		FROM media_items`
+
+func (r *repository) GetMediaItem(ctx context.Context, id string) (MediaItem, error) {
+	return scanMedia(r.conn.QueryRowContext(ctx, selectMedia+" WHERE id=?", id))
+}
+
+func (r *repository) ListActiveMedia(ctx context.Context) ([]MediaItem, error) {
+	rows, err := r.conn.QueryContext(ctx, selectMedia+" WHERE deleted_at IS NULL ORDER BY created_at DESC, id")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []MediaItem
+	for rows.Next() {
+		m, err := scanMedia(rows)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, m)
+	}
+	return items, rows.Err()
+}
+
+func scanMedia(row interface{ Scan(...any) error }) (MediaItem, error) {
+	var m MediaItem
+	var taken, deleted *string
+	var created string
+	var ids []byte
+	err := row.Scan(
+		&m.ID, &m.OwnerID, &m.FolderID, &m.StorageKey, &m.ThumbKey, &m.OriginalName, &m.MimeType,
+		&m.MediaType, &m.SizeBytes, &taken, &m.YearGroup, &m.Visibility, &deleted, &created, &ids)
+	if err != nil {
+		return MediaItem{}, err
+	}
+	if m.CreatedAt, err = time.Parse(time.RFC3339Nano, created); err != nil {
+		return MediaItem{}, err
+	}
+	if m.TakenAt, err = parseOptionalTime(taken); err != nil {
+		return MediaItem{}, err
+	}
+	if m.DeletedAt, err = parseOptionalTime(deleted); err != nil {
+		return MediaItem{}, err
+	}
+	err = json.Unmarshal(ids, &m.AllowedUserIDs)
+	return m, err
+}

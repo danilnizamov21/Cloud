@@ -1,0 +1,17 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Family Cloud",
+      "type": "process",
+      "command": "go",
+      "args": ["run", "./cmd/api"],
+      "options": {
+        "cwd": "${workspaceFolder}",
+        "env": { "DEV_MODE": "true", "SEED_DEV_USERS": "true", "ALLOW_DEV_USER_HEADER": "false", "LISTEN_HOST": "127.0.0.1", "PORT": "8080" }
+      },
+      "group": { "kind": "build", "isDefault": true },
+      "problemMatcher": []
+    }
+  ]
+}

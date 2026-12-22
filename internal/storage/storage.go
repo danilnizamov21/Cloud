@@ -8,4 +8,7 @@ import (
 // Store сохраняет содержимое нового объекта по UUID без перезаписи.
 type Store interface {
 	Save(id uuid.UUID, src io.Reader) error
+	Open(id uuid.UUID) (io.ReadSeekCloser, error)
+	// Remove удаляет файл при откате незавершённой загрузки.
+	Remove(id uuid.UUID) error
 }
