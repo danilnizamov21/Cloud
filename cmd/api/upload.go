@@ -1,0 +1,100 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"log"
+	"mime/multipart"
+	"net/http"
+	"path"
+	"strings"
+	"uuid"
+
+	"cloud/internal/storage"
+)
+
+type uploadHandler struct {
+	store storage.Store
+	limit int64
+}
+
+type uploadResponse struct {
+	ID           uuid.UUID `json:"id"`
+	OriginalName string    `json:"original_name"`
+	ContentType  string    `json:"content_type"`
+	Size         int64     `json:"size"`
+}
+
+func (h uploadHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.ContentLength > h.limit {
+		http.Error(w, "request too large", http.StatusRequestEntityTooLarge)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, h.limit)
+	// Файлы больше 1 МиБ multipart временно сохраняет на диске.
+	err := r.ParseMultipartForm(1 << 20)
+	if err == nil {
+		// Лимит включает и данные после последней границы multipart.
+		_, err = io.Copy(io.Discard, r.Body)
+	}
+	if err != nil {
+		if _, tooLarge := errors.AsType[*http.MaxBytesError](err); tooLarge || errors.Is(err, multipart.ErrMessageTooLarge) {
+			http.Error(w, "request too large", http.StatusRequestEntityTooLarge)
+		} else {
+			http.Error(w, "invalid multipart/form-data", http.StatusBadRequest)
+		}
+		return
+	}
+
+	files := r.MultipartForm.File["file"]
+	if len(files) != 1 || len(r.MultipartForm.File) != 1 || files[0].Size == 0 {
+		http.Error(w, "expected one non-empty file in field file", http.StatusBadRequest)
+		return
+	}
+	header := files[0]
+	name := path.Base(strings.ReplaceAll(header.Filename, `\`, "/"))
+	if name == "." || name == ".." || name == "/" {
+		http.Error(w, "invalid file name", http.StatusBadRequest)
+		return
+	}
+
+	file, err := header.Open()
+	if err != nil {
+		uploadFailure(w, err)
+		return
+	}
+	defer func() {
+		if err := file.Close(); err != nil {
+			log.Printf("close upload: %v", err)
+		}
+	}()
+
+	var prefix [512]byte
+	n, err := file.ReadAt(prefix[:], 0)
+	if err != nil && !errors.Is(err, io.EOF) {
+		uploadFailure(w, err)
+		return
+	}
+	id := uuid.NewV4()
+	if err := h.store.Save(id, file); err != nil {
+		uploadFailure(w, err)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusCreated)
+	if err := json.NewEncoder(w).Encode(uploadResponse{
+		ID:           id,
+		OriginalName: name,
+		ContentType:  http.DetectContentType(prefix[:n]),
+		Size:         header.Size,
+	}); err != nil {
+		log.Printf("write upload response: %v", err)
+	}
+}
+
+func uploadFailure(w http.ResponseWriter, err error) {
+	log.Printf("upload: %v", err)
+	http.Error(w, "failed to save file", http.StatusInternalServerError)
+}
