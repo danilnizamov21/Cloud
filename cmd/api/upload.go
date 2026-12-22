@@ -92,18 +92,35 @@ func (h uploadHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ownerID := auth.CurrentUser(r.Context()).ID
+	var folderID *string
+	if values := r.MultipartForm.Value["folder_id"]; len(values) > 1 {
+		http.Error(w, "multiple folder_id fields", http.StatusBadRequest)
+		return
+	} else if len(values) == 1 {
+		if parent := strings.TrimSpace(values[0]); parent != "" {
+			if err := h.repo.CheckDestination(r.Context(), parent, ownerID); err != nil {
+				resourceError(w, r, err)
+				return
+			}
+			folderID = &parent
+		}
+	}
 	id := uuid.NewV4()
 	if err := h.store.Save(id, file); err != nil {
 		uploadFailure(w, err)
 		return
 	}
 	item := db.MediaItem{
-		ID: id.String(), OwnerID: ownerID, StorageKey: id.String(),
+		ID: id.String(), OwnerID: ownerID, FolderID: folderID, StorageKey: id.String(),
 		OriginalName: name, MimeType: contentType, MediaType: mediaType,
 		SizeBytes: header.Size, Visibility: db.VisibilityAll, CreatedAt: time.Now().UTC(),
 	}
 	if err := h.repo.CreateMediaItem(r.Context(), item); err != nil {
-		uploadFailure(w, errors.Join(err, h.store.Remove(id)))
+		if cleanupErr := h.store.Remove(id); cleanupErr != nil {
+			uploadFailure(w, errors.Join(err, cleanupErr))
+			return
+		}
+		resourceError(w, r, err)
 		return
 	}
 

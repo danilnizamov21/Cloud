@@ -15,12 +15,19 @@ type Repository interface {
 	TrashMedia(ctx context.Context, id, actor string) error
 	TrashFolder(ctx context.Context, id, actor string) error
 	GetUser(context.Context, string) (User, error)
+	CheckDestination(ctx context.Context, folderID, actor string) error
 	CreateFolder(context.Context, Folder) error
 	GetFolder(context.Context, string) (Folder, error)
 	SetFolderPermissions(ctx context.Context, folderID, actor string, userIDs []string) error
 	CreateMediaItem(context.Context, MediaItem) error
 	GetMediaItem(context.Context, string) (MediaItem, error)
-	ListActiveMedia(context.Context) ([]MediaItem, error)
+	ListMedia(ctx context.Context, trash bool) ([]MediaItem, error)
+	ListFolders(ctx context.Context, trash bool) ([]Folder, error)
+	RestoreFolder(ctx context.Context, id, actor string) error
+	RestoreMedia(ctx context.Context, id, actor string) error
+	RenameFolder(ctx context.Context, id, actor, name string) error
+	SetMediaVisibility(ctx context.Context, id, actor, visibility string, ids []string) error
+	SetFolderVisibility(ctx context.Context, id, actor, visibility string, ids []string) error
 	SetMediaPermissions(ctx context.Context, mediaID, actor string, userIDs []string) error
 }
 
@@ -55,23 +62,53 @@ func (r *repository) CreateFolder(ctx context.Context, f Folder) error {
 		f.Visibility = VisibilityAll
 	}
 	return withTx(ctx, r.conn, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `INSERT INTO folders (id, owner_id, parent_id, name, visibility, created_at)
+		if err := checkDestination(ctx, tx, f.ParentID, f.OwnerID); err != nil {
+			return err
+		}
+		ids, err := NormalizeAccess(f.Visibility, f.AllowedUserIDs)
+		if err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO folders (id, owner_id, parent_id, name, visibility, created_at)
 			VALUES (?, ?, ?, ?, ?, ?)`, f.ID, f.OwnerID, f.ParentID, f.Name, f.Visibility, timestamp(f.CreatedAt))
 		if err != nil {
 			return err
 		}
-		return folderPermissions.add(ctx, tx, f.ID, f.AllowedUserIDs)
+		return folderPermissions.add(ctx, tx, f.ID, ids)
 	})
 }
 
+const selectFolder = `SELECT id, owner_id, parent_id, name, visibility, created_at, deleted_at,
+		(SELECT json_group_array(user_id ORDER BY user_id) FROM folder_permissions WHERE folder_id=folders.id)
+		FROM folders`
+
 func (r *repository) GetFolder(ctx context.Context, id string) (Folder, error) {
+	return scanFolder(r.conn.QueryRowContext(ctx, selectFolder+" WHERE id=?", id))
+}
+
+func (r *repository) ListFolders(ctx context.Context, trash bool) ([]Folder, error) {
+	rows, err := r.conn.QueryContext(ctx, selectFolder+" WHERE (deleted_at IS NOT NULL)=? ORDER BY name,id", trash)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var folders []Folder
+	for rows.Next() {
+		f, err := scanFolder(rows)
+		if err != nil {
+			return nil, err
+		}
+		folders = append(folders, f)
+	}
+	return folders, rows.Err()
+}
+
+func scanFolder(row interface{ Scan(...any) error }) (Folder, error) {
 	var f Folder
 	var deleted *string
 	var created string
 	var ids []byte
-	err := r.conn.QueryRowContext(ctx, `SELECT id, owner_id, parent_id, name, visibility, created_at, deleted_at,
-		(SELECT json_group_array(user_id ORDER BY user_id) FROM folder_permissions WHERE folder_id=folders.id)
-		FROM folders WHERE id=?`, id).Scan(&f.ID, &f.OwnerID, &f.ParentID, &f.Name, &f.Visibility, &created, &deleted, &ids)
+	err := row.Scan(&f.ID, &f.OwnerID, &f.ParentID, &f.Name, &f.Visibility, &created, &deleted, &ids)
 	if err != nil {
 		return Folder{}, err
 	}
@@ -90,7 +127,14 @@ func (r *repository) CreateMediaItem(ctx context.Context, m MediaItem) error {
 		m.Visibility = VisibilityAll
 	}
 	return withTx(ctx, r.conn, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `INSERT INTO media_items
+		if err := checkDestination(ctx, tx, m.FolderID, m.OwnerID); err != nil {
+			return err
+		}
+		ids, err := NormalizeAccess(m.Visibility, m.AllowedUserIDs)
+		if err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO media_items
 			(id, owner_id, folder_id, storage_key, thumb_key, original_name, mime_type,
 			 media_type, size_bytes, taken_at, year_group, visibility, deleted_at, created_at)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -100,7 +144,7 @@ func (r *repository) CreateMediaItem(ctx context.Context, m MediaItem) error {
 		if err != nil {
 			return err
 		}
-		return mediaPermissions.add(ctx, tx, m.ID, m.AllowedUserIDs)
+		return mediaPermissions.add(ctx, tx, m.ID, ids)
 	})
 }
 
@@ -113,8 +157,8 @@ func (r *repository) GetMediaItem(ctx context.Context, id string) (MediaItem, er
 	return scanMedia(r.conn.QueryRowContext(ctx, selectMedia+" WHERE id=?", id))
 }
 
-func (r *repository) ListActiveMedia(ctx context.Context) ([]MediaItem, error) {
-	rows, err := r.conn.QueryContext(ctx, selectMedia+" WHERE deleted_at IS NULL ORDER BY created_at DESC, id")
+func (r *repository) ListMedia(ctx context.Context, trash bool) ([]MediaItem, error) {
+	rows, err := r.conn.QueryContext(ctx, selectMedia+" WHERE (deleted_at IS NOT NULL)=? ORDER BY created_at DESC, id", trash)
 	if err != nil {
 		return nil, err
 	}

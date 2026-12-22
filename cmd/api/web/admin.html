@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Участники · Family Cloud</title>
+  <link rel="stylesheet" href="/style.css">
+  <link rel="icon" href="data:,">
+  <script defer src="/admin.js"></script>
+</head>
+<body>
+  <header><div class="wrap bar">
+    <a class="brand" href="/">
+      <svg viewBox="0 0 48 38" aria-hidden="true">
+        <path fill="#6957ed" d="M12 35a11.5 11.5 0 0 1-1.6-22.9 14 14 0 0 1 27.3 1.4A10.8 10.8 0 0 1 37 35Z"/>
+        <path fill="white" d="M24 28c-1.7-1.6-9.2-6.1-9.2-11a5.1 5.1 0 0 1 9.2-3 5.1 5.1 0 0 1 9.2 3c0 4.9-7.5 9.4-9.2 11"/>
+      </svg>Family Cloud
+    </a>
+    <a class="back" href="/">← Медиатека</a>
+  </div></header>
+  <main class="wrap admin">
+    <div class="toolbar"><h1>Участники</h1><button class="primary" id="addMember" hidden>+ Добавить участника</button></div>
+    <div id="notice" role="status" hidden></div>
+    <div class="memberTable" hidden>
+      <table>
+        <thead><tr><th>Имя</th><th>Электронная почта</th><th>Роль</th><th>Дата регистрации</th><th>ID</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <details id="manual">
+      <summary>Войти с помощью Bearer-токена</summary>
+      <form class="fields" id="access">
+        <label>Токен администратора<input name="token" type="password" autocomplete="off" required></label>
+        <button class="primary">Подключиться</button>
+      </form>
+    </details>
+    <dialog id="create" class="panel" aria-labelledby="newTitle">
+      <form class="fields" id="newMember">
+        <h2 id="newTitle">Новый участник</h2>
+        <label>Имя<input name="display_name" required maxlength="100"></label>
+        <label>Электронная почта<input type="email" name="email" required autocomplete="off"></label>
+        <label>Пароль<input type="password" name="password" required autocomplete="new-password" placeholder="От 8 до 72 байт"></label>
+        <label>Роль<select name="role"><option value="user">Участник</option><option value="admin">Администратор</option></select></label>
+        <p class="warning" role="alert"></p>
+        <div class="actions"><button type="button" id="cancel">Отмена</button><button class="primary" type="submit">Создать</button></div>
+      </form>
+    </dialog>
+  </main>
+</body>
+</html>

@@ -14,19 +14,22 @@ func (r *repository) CreateUser(ctx context.Context, u User) error {
 	if u.Role == "" {
 		u.Role = RoleUser
 	}
-	_, err := r.conn.ExecContext(ctx, `INSERT INTO users (id, email, password_hash, display_name, role, created_at)
-		VALUES (?, ?, ?, ?, ?, ?)`, u.ID, strings.ToLower(u.Email), u.PasswordHash, u.DisplayName, u.Role, timestamp(u.CreatedAt))
+	_, err := r.insertUser(ctx, u, u.Role)
 	return err
 }
 
-// RegisterUser назначает роль и проверяет email в одном атомарном INSERT.
+// Пустую роль при регистрации SQLite заменяет атомарно, включая первого администратора.
 func (r *repository) RegisterUser(ctx context.Context, u User) (User, error) {
+	return r.insertUser(ctx, u, "")
+}
+
+func (r *repository) insertUser(ctx context.Context, u User, role string) (User, error) {
 	u.Email = strings.ToLower(strings.TrimSpace(u.Email))
 	err := r.conn.QueryRowContext(ctx, `INSERT INTO users (id,email,password_hash,display_name,created_at,role)
-		SELECT ?, ?, ?, ?, ?, CASE WHEN EXISTS (SELECT 1 FROM users) THEN 'user' ELSE 'admin' END
-		WHERE NOT EXISTS (SELECT 1 FROM users WHERE email = ? COLLATE NOCASE)
+		SELECT ?, ?, ?, ?, ?, CASE WHEN ?6 <> '' THEN ?6 WHEN EXISTS (SELECT 1 FROM users) THEN 'user' ELSE 'admin' END
+		WHERE NOT EXISTS (SELECT 1 FROM users WHERE email = ?2 COLLATE NOCASE)
 		ON CONFLICT(email) DO NOTHING RETURNING role`,
-		u.ID, u.Email, u.PasswordHash, u.DisplayName, timestamp(u.CreatedAt), u.Email).Scan(&u.Role)
+		u.ID, u.Email, u.PasswordHash, u.DisplayName, timestamp(u.CreatedAt), role).Scan(&u.Role)
 	if errors.Is(err, sql.ErrNoRows) {
 		return User{}, ErrEmailTaken
 	}

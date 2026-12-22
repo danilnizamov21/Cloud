@@ -3,13 +3,11 @@ package main
 import (
 	"database/sql"
 	"embed"
-	"encoding/json"
 	"errors"
 	"io/fs"
 	"log"
 	"mime"
 	"net/http"
-
 	"time"
 	"uuid"
 
@@ -30,24 +28,30 @@ func registerGallery(mux, protected *http.ServeMux, store storage.Store, repo db
 	webFiles := http.FileServerFS(assets)
 	mux.Handle("GET /{$}", webFiles)
 	mux.Handle("GET /{file}", webFiles)
+	mux.HandleFunc("GET /admin", func(w http.ResponseWriter, r *http.Request) {
+		http.ServeFileFS(w, r, assets, "admin.html")
+	})
 	g := gallery{store: store, repo: repo, limit: limit}
 	protected.HandleFunc("GET /api/v1/media", g.list)
 	protected.HandleFunc("GET /api/v1/media/{id}", g.file)
 }
 
 type gallery struct {
-	access media.Policy
-	store  storage.Store
-	repo   db.Repository
-	limit  int64
+	store storage.Store
+	repo  db.Repository
+	limit int64
 }
 
 type galleryItem struct {
-	ID      string    `json:"id"`
-	Name    string    `json:"name"`
-	Type    string    `json:"type"`
-	Size    int64     `json:"size"`
-	Created time.Time `json:"created"`
+	ID             string    `json:"id"`
+	Name           string    `json:"name"`
+	Type           string    `json:"type"`
+	Size           int64     `json:"size"`
+	FolderID       *string   `json:"folder_id"`
+	OwnerID        string    `json:"owner_id"`
+	Visibility     string    `json:"visibility"`
+	AllowedUserIDs []string  `json:"allowed_user_ids,omitempty"`
+	Created        time.Time `json:"created"`
 }
 
 func galleryError(w http.ResponseWriter, err error) {
@@ -62,28 +66,35 @@ func galleryError(w http.ResponseWriter, err error) {
 func (g gallery) list(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "private, no-store")
 	user := auth.CurrentUser(r.Context())
-	items, err := g.repo.ListActiveMedia(r.Context())
+	policy := media.NewPolicy(g.repo, user.ID, nil)
+	trash := inTrash(r)
+	items, err := g.repo.ListMedia(r.Context(), trash)
 	if err != nil {
 		galleryError(w, err)
 		return
 	}
 	out := make([]galleryItem, 0)
 	for _, m := range items {
-		ok, err := g.access.CanViewInFolder(r.Context(), g.repo, user.ID, m)
+		ok, err := policy.CanViewMedia(r.Context(), m, trash)
 		if err != nil {
 			galleryError(w, err)
 			return
 		}
 		if ok {
-			out = append(out, galleryItem{m.ID, m.OriginalName, m.MediaType, m.SizeBytes, m.CreatedAt})
+			item := galleryItem{
+				ID: m.ID, Name: m.OriginalName, Type: m.MediaType, Size: m.SizeBytes,
+				Created: m.CreatedAt, FolderID: m.FolderID, OwnerID: m.OwnerID, Visibility: m.Visibility,
+			}
+			if m.OwnerID == user.ID {
+				item.AllowedUserIDs = m.AllowedUserIDs
+			}
+			out = append(out, item)
 		}
 	}
-	w.Header().Set("Content-Type", "application/json")
-	if err := json.NewEncoder(w).Encode(map[string]any{
-		"display_name": user.DisplayName, "limit": g.limit, "items": out,
-	}); err != nil {
-		log.Printf("write gallery: %v", err)
-	}
+	reply(w, http.StatusOK, map[string]any{
+		"user_id": user.ID, "role": user.Role, "display_name": user.DisplayName,
+		"limit": g.limit, "items": out,
+	})
 }
 
 func (g gallery) file(w http.ResponseWriter, r *http.Request) {
@@ -94,7 +105,7 @@ func (g gallery) file(w http.ResponseWriter, r *http.Request) {
 		galleryError(w, err)
 		return
 	}
-	ok, err := g.access.CanViewInFolder(r.Context(), g.repo, user.ID, m)
+	ok, err := media.NewPolicy(g.repo, user.ID, nil).CanViewMedia(r.Context(), m, inTrash(r))
 	if err != nil {
 		galleryError(w, err)
 		return

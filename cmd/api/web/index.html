@@ -27,7 +27,7 @@
         <path fill="white" d="M24 28c-1.7-1.6-9.2-6.1-9.2-11a5.1 5.1 0 0 1 9.2-3 5.1 5.1 0 0 1 9.2 3c0 4.9-7.5 9.4-9.2 11"/>
       </svg>Family Cloud
     </div>
-    <div class="account" hidden><span id="status">Подключение</span><span id="avatar">…</span><span id="user"></span><button id="logout">Выйти</button></div>
+    <div class="account" hidden><span id="status">Подключение</span><button id="avatar" aria-label="Показать мой ID" title="Мой ID">…</button><span id="user"></span><button id="logout">Выйти</button></div>
   </div></header>
   <section id="auth" hidden aria-label="Доступ к медиатеке">
     <div class="authCover"></div>
@@ -71,6 +71,13 @@
           <svg><use href="#down"/></svg>
         </label>
       </div>
+      <div class="folderBar">
+        <button id="up" hidden>← Назад</button><strong id="place"></strong>
+        <button id="createFolder">+ Новая папка</button>
+        <button id="trash">Корзина</button>
+        <a id="adminLink" href="/admin" hidden>Участники</a>
+      </div>
+      <div id="folders"></div>
       <div id="gallery"></div>
       <div id="empty" hidden>
         <svg viewBox="0 0 164 112" aria-hidden="true">
@@ -101,6 +108,22 @@
     </div>
     <div id="preview"></div>
     <div id="details"></div>
+    <div class="actions" id="mediaActions" hidden>
+      <button id="editMedia">Доступ</button><button id="trashMedia"></button>
+    </div>
+  </dialog>
+  <dialog class="panel" id="editor" aria-labelledby="editorTitle">
+    <form class="fields" id="editForm">
+      <h2 id="editorTitle"></h2>
+      <label id="nameField">Название<input name="title" maxlength="180" required></label>
+      <label id="modeField">Доступ<select name="visibility">
+        <option value="all">Всем в семье</option>
+        <option value="restricted">Ограниченный</option>
+      </select></label>
+      <label id="idsField">ID участников<textarea name="ids" placeholder="Через запятую или с новой строки" rows="3"></textarea><small id="hint"></small></label>
+      <p id="editError" class="warning" role="alert"></p>
+      <div class="actions"><button type="button" id="remove"></button><button type="button" id="cancelEdit">Отмена</button><button type="submit" class="primary" id="saveEdit">Сохранить</button></div>
+    </form>
   </dialog>
 </body>
 </html>

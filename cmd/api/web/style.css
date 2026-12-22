@@ -152,3 +152,56 @@ dialog::backdrop { background: #11152cbb }
   #accountForm { padding: 22px 18px }
   .authCover { height: 88px }
 }
+
+a { color: var(--accent); text-decoration: none }
+.brand { color: inherit }
+#drop h1,#place { overflow-wrap: anywhere }
+.folderBar,.actions,#folders>div { display: flex; align-items: center; gap: 10px }
+.folderBar { flex-wrap: wrap; margin-top: 18px; font-size: 14px }
+#place { margin-right: auto }
+#place:empty { display:none }
+#createFolder,#up,.back,#trash,#adminLink,.actions button {
+  color: #5545c4; padding: 8px 13px; background: #edeaff; border-radius: 10px
+}
+#trash { margin-left: auto }
+#trash,#adminLink,.back { color: #555b75; background: white; border: 1px solid var(--line) }
+.folderBar :is(button,a):hover,.actions button:hover,.back:hover { color: var(--accent); background: #e6e2ff }
+#folders { display: grid; grid-template-columns: repeat(auto-fill,minmax(225px,1fr)); gap: 12px }
+#folders:not(:empty) { margin-top: 18px }
+#folders>div { min-width: 0; padding: 7px 12px; background: white; border: 1px solid var(--line); border-radius: 13px }
+#folders button:first-child { flex:1; display: block; overflow:hidden; text-overflow: ellipsis; white-space: nowrap; text-align:left; padding: 10px 0; font-weight:600 }
+#folders button:first-child::before { content:''; display:inline-block; width: 23px; height:18px; margin-right:11px; vertical-align:-3px; background:#9385f8; border-radius:3px; clip-path:polygon(0 0,39% 0,53% 16%,100% 16%,100% 100%,0 100%) }
+#folders button+button { color: var(--accent); padding: 8px 6px; font-size:14px }
+.actions { justify-content:flex-end; flex-wrap:wrap }
+#mediaActions { margin-top:12px }
+.actions #remove,.actions #trashMedia { color:#a43844; background:#fff0f2; margin-right:auto }
+.panel { width:min(450px,93%); padding:26px }
+.fields { display:grid; gap:16px }
+.fields label { min-width:0; display:grid; gap:6px; font-weight:500; font-size:14px }
+.fields :is(input,select,textarea) { font:inherit; width:100%; min-width:0; padding:11px; border:1px solid #d6daea; border-radius:10px; color:inherit; text-align:left }
+.fields select { appearance:auto }
+.fields small { font-size:13px; color:var(--muted) }
+.warning { color:#a43844 }
+.warning:empty { display:none }
+.primary,.actions .primary { color:white; background:var(--accent); padding:11px 17px; font-weight:600 }
+.primary:hover,.actions .primary:hover { background:#5140d5; color:white }
+.admin { padding:42px 0 }
+.admin .toolbar { justify-content:space-between; flex-wrap:wrap }
+.memberTable { overflow:auto; border:1px solid var(--line); border-radius:16px; background:white; margin:24px 0 }
+table { text-align:left; white-space:nowrap; border-collapse:collapse; width:100%; font-size:14px }
+th,td { padding:17px; border-bottom:1px solid var(--line) }
+th { font-weight:500; color:var(--muted); background:#f2f2fc }
+tr:last-child td { border:0 }
+td:first-child { font-weight:600 }
+td.admin { color:#6545c9; padding:17px }
+td:last-child { color:var(--muted); font-family:monospace; user-select:all }
+#manual { color:var(--muted); margin-top:28px; max-width:450px }
+summary { cursor:pointer }
+#access { margin-top:14px }
+@media(max-width:600px) {
+  .folderBar { gap:5px; font-size:13px }
+  .folderBar :is(button,a),.back { padding:7px 9px; font-size:13px }
+  .panel { padding:18px }
+  #place:not(:empty) { flex:1 1 60% }
+  .actions button { font-size:13px; padding:8px }
+}

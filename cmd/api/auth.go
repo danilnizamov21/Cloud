@@ -43,7 +43,9 @@ func registerAuth(public, protected *http.ServeMux, repo db.Repository, cfg conf
 	protected.HandleFunc("GET /api/v1/auth/me", func(w http.ResponseWriter, r *http.Request) {
 		reply(w, http.StatusOK, auth.CurrentUser(r.Context()))
 	})
-	protected.Handle("GET /api/v1/admin/users", auth.RequireRole(db.RoleAdmin)(http.HandlerFunc(a.users)))
+	admin := auth.RequireRole(db.RoleAdmin)
+	protected.Handle("GET /api/v1/admin/users", admin(http.HandlerFunc(a.users)))
+	protected.Handle("POST /api/v1/admin/users", admin(http.HandlerFunc(a.createUser)))
 }
 
 func reply(w http.ResponseWriter, status int, data any) {
@@ -56,7 +58,7 @@ func reply(w http.ResponseWriter, status int, data any) {
 }
 
 func fail(w http.ResponseWriter, err error) {
-	log.Printf("account operation: %v", err)
+	log.Printf("API operation: %v", err)
 	http.Error(w, "internal server error", http.StatusInternalServerError)
 }
 
@@ -83,6 +85,28 @@ func (a accounts) register(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid invite code", http.StatusForbidden)
 		return
 	}
+	a.saveUser(w, r, c, "")
+}
+
+func (a accounts) createUser(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		Email       string `json:"email"`
+		Password    string `json:"password"`
+		DisplayName string `json:"display_name"`
+		Role        string `json:"role"`
+	}
+	if !readBody(w, r, &input) {
+		return
+	}
+	if input.Role != db.RoleUser && input.Role != db.RoleAdmin {
+		http.Error(w, "invalid role", http.StatusBadRequest)
+		return
+	}
+	a.saveUser(w, r, credentials{Email: input.Email, Password: input.Password, DisplayName: input.DisplayName}, input.Role)
+}
+
+// Только обработчик администратора передаёт явную роль.
+func (a accounts) saveUser(w http.ResponseWriter, r *http.Request, c credentials, role string) {
 	c.Email = strings.TrimSpace(c.Email)
 	c.DisplayName = strings.TrimSpace(c.DisplayName)
 	addr, err := mail.ParseAddress(c.Email)
@@ -95,16 +119,25 @@ func (a accounts) register(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
-	u, err := a.repo.RegisterUser(r.Context(), db.User{
-		ID: uuid.NewV4().String(), Email: c.Email, DisplayName: c.DisplayName,
+	u := db.User{
+		ID: uuid.NewV4().String(), Role: role, Email: strings.ToLower(c.Email), DisplayName: c.DisplayName,
 		PasswordHash: string(hash), CreatedAt: time.Now().UTC(),
-	})
+	}
+	if role == "" {
+		u, err = a.repo.RegisterUser(r.Context(), u)
+	} else {
+		err = a.repo.CreateUser(r.Context(), u)
+	}
 	if errors.Is(err, db.ErrEmailTaken) {
 		http.Error(w, "email already registered", http.StatusConflict)
 		return
 	}
 	if err != nil {
 		fail(w, err)
+		return
+	}
+	if role != "" {
+		reply(w, http.StatusCreated, u)
 		return
 	}
 	a.session(w, r, u, http.StatusCreated)

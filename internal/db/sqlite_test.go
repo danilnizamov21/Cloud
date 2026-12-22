@@ -175,19 +175,27 @@ func TestCascades(t *testing.T) {
 	}
 	repo := NewRepository(conn)
 	parent := Folder{ID: "parent", OwnerID: "u-1", Name: "Parent", CreatedAt: time.Now().UTC()}
-	child := Folder{ID: "child", OwnerID: "u-2", ParentID: &parent.ID, Name: "Child",
-		CreatedAt: parent.CreatedAt, AllowedUserIDs: []string{"u-3"}}
+	child := Folder{ID: "child", OwnerID: "u-1", ParentID: &parent.ID, Name: "Child",
+		CreatedAt: parent.CreatedAt, Visibility: VisibilityRestricted, AllowedUserIDs: []string{"u-3"}}
 	for _, f := range []Folder{parent, child} {
 		if err := repo.CreateFolder(ctx, f); err != nil {
 			t.Fatal(err)
 		}
 	}
+	// Имитируем ветку со смешанным владением из прежней схемы.
+	if _, err := conn.ExecContext(ctx, "UPDATE folders SET owner_id='u-2' WHERE id='child'"); err != nil {
+		t.Fatal(err)
+	}
 	item := MediaItem{ID: "m", OwnerID: "u-2", FolderID: &child.ID, StorageKey: "key",
 		OriginalName: "image.jpg", MimeType: "image/jpeg", MediaType: "image", SizeBytes: 42,
-		AllowedUserIDs: []string{"u-1", "u-3"}, CreatedAt: parent.CreatedAt}
+		Visibility: VisibilityRestricted, AllowedUserIDs: []string{"u-1", "u-3"}, CreatedAt: parent.CreatedAt}
 	if err := repo.CreateMediaItem(ctx, item); err != nil {
 		t.Fatal(err)
 	}
+	if err := repo.TrashFolder(ctx, parent.ID, parent.OwnerID); !errors.Is(err, ErrNotOwner) {
+		t.Fatalf("mixed ownership: %v", err)
+	}
+	checkCount(t, conn, "SELECT count(*) FROM folders WHERE deleted_at IS NOT NULL", 0)
 	if _, err := conn.ExecContext(ctx, "DELETE FROM users WHERE id='u-1'"); err != nil {
 		t.Fatal(err)
 	}

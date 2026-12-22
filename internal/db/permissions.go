@@ -4,84 +4,158 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"slices"
+	"strings"
 	"time"
 )
 
-var ErrNotOwner = errors.New("owner required")
+var (
+	ErrNotOwner      = errors.New("owner required")
+	ErrInvalidAccess = errors.New("invalid visibility or user id")
+	ErrTrashState    = errors.New("invalid trash state")
+)
 
 type permissions struct {
-	owner  string
-	clear  string
-	insert string
-	trash  string
+	owner, clear, insert, visibility string
 }
 
 var folderPermissions = permissions{
-	owner:  "SELECT owner_id FROM folders WHERE id=? AND deleted_at IS NULL",
-	clear:  "DELETE FROM folder_permissions WHERE folder_id=?",
-	insert: "INSERT INTO folder_permissions (folder_id,user_id,created_at) VALUES (?,?,?) ON CONFLICT DO NOTHING",
-	trash:  "UPDATE folders SET deleted_at=? WHERE id=? AND owner_id=?",
+	owner:      "SELECT owner_id,deleted_at,parent_id FROM folders WHERE id=?",
+	clear:      "DELETE FROM folder_permissions WHERE folder_id=?",
+	insert:     "INSERT INTO folder_permissions (folder_id,user_id,created_at) VALUES (?,?,?)",
+	visibility: "UPDATE folders SET visibility=? WHERE id=?",
 }
 
 var mediaPermissions = permissions{
-	owner:  "SELECT owner_id FROM media_items WHERE id=? AND deleted_at IS NULL",
-	clear:  "DELETE FROM media_permissions WHERE media_id=?",
-	insert: "INSERT INTO media_permissions (media_id,user_id,created_at) VALUES (?,?,?) ON CONFLICT DO NOTHING",
-	trash:  "UPDATE media_items SET deleted_at=? WHERE id=? AND owner_id=?",
+	owner:      "SELECT owner_id,deleted_at,folder_id FROM media_items WHERE id=?",
+	clear:      "DELETE FROM media_permissions WHERE media_id=?",
+	insert:     "INSERT INTO media_permissions (media_id,user_id,created_at) VALUES (?,?,?)",
+	visibility: "UPDATE media_items SET visibility=? WHERE id=?",
+}
+
+func NormalizeAccess(visibility string, ids []string) ([]string, error) {
+	if visibility == VisibilityAll {
+		return []string{}, nil
+	}
+	if visibility != VisibilityRestricted {
+		return nil, ErrInvalidAccess
+	}
+	out := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if id = strings.TrimSpace(id); id != "" {
+			out = append(out, id)
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out), nil
 }
 
 func (p permissions) add(ctx context.Context, tx *sql.Tx, id string, userIDs []string) error {
 	now := timestamp(time.Now())
-	for _, userID := range userIDs {
-		if _, err := tx.ExecContext(ctx, p.insert, id, userID, now); err != nil {
+	for _, uid := range userIDs {
+		var exists bool
+		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM users WHERE id=?)", uid).Scan(&exists); err != nil {
+			return err
+		}
+		if !exists {
+			return ErrInvalidAccess
+		}
+		if _, err := tx.ExecContext(ctx, p.insert, id, uid, now); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// Проверка владельца и изменение выполняются в одной транзакции. Роль не даёт исключений.
-func (p permissions) asOwner(ctx context.Context, conn *sql.DB, id, actor string, change func(*sql.Tx) error) error {
-	return withTx(ctx, conn, func(tx *sql.Tx) error {
-		var owner string
-		if err := tx.QueryRowContext(ctx, p.owner, id).Scan(&owner); err != nil {
-			return err
-		}
-		if actor == "" || actor != owner {
-			return ErrNotOwner
-		}
-		return change(tx)
-	})
+type state struct {
+	deleted, parent *string
 }
 
-func (p permissions) replace(ctx context.Context, conn *sql.DB, id, actor string, userIDs []string) error {
-	return p.asOwner(ctx, conn, id, actor, func(tx *sql.Tx) error {
+type rowQuerier interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
+func (p permissions) checkOwner(ctx context.Context, tx rowQuerier, id, actor string) (state, error) {
+	var owner string
+	var s state
+	if err := tx.QueryRowContext(ctx, p.owner, id).Scan(&owner, &s.deleted, &s.parent); err != nil {
+		return state{}, err
+	}
+	if actor == "" || owner != actor {
+		return state{}, ErrNotOwner
+	}
+	return s, nil
+}
+
+// Список разрешений даёт только чтение. Проверяем до записи файла и повторно
+// в транзакции вставки на случай удаления папки во время загрузки.
+func (r *repository) CheckDestination(ctx context.Context, folderID, actor string) error {
+	return checkDestination(ctx, r.conn, &folderID, actor)
+}
+
+func checkDestination(ctx context.Context, tx rowQuerier, parent *string, actor string) error {
+	if parent == nil {
+		return nil
+	}
+	s, err := folderPermissions.checkOwner(ctx, tx, *parent, actor)
+	if err != nil {
+		return err
+	}
+	if s.deleted != nil {
+		return ErrTrashState
+	}
+	return nil
+}
+
+func (p permissions) replace(ctx context.Context, conn *sql.DB, id, actor, visibility string, ids []string) error {
+	return withTx(ctx, conn, func(tx *sql.Tx) error {
+		s, err := p.checkOwner(ctx, tx, id, actor)
+		if err != nil {
+			return err
+		}
+		if s.deleted != nil {
+			return ErrTrashState
+		}
+		users, err := NormalizeAccess(visibility, ids)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, p.visibility, visibility, id); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, p.clear, id); err != nil {
 			return err
 		}
-		return p.add(ctx, tx, id, userIDs)
+		return p.add(ctx, tx, id, users)
 	})
 }
 
-func (p permissions) moveToTrash(ctx context.Context, conn *sql.DB, id, actor string) error {
-	return p.asOwner(ctx, conn, id, actor, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, p.trash, timestamp(time.Now()), id, actor)
+func (r *repository) SetFolderVisibility(ctx context.Context, id, actor, visibility string, ids []string) error {
+	return folderPermissions.replace(ctx, r.conn, id, actor, visibility, ids)
+}
+
+func (r *repository) SetMediaVisibility(ctx context.Context, id, actor, visibility string, ids []string) error {
+	return mediaPermissions.replace(ctx, r.conn, id, actor, visibility, ids)
+}
+
+func (r *repository) SetFolderPermissions(ctx context.Context, id, actor string, ids []string) error {
+	return r.SetFolderVisibility(ctx, id, actor, VisibilityRestricted, ids)
+}
+
+func (r *repository) SetMediaPermissions(ctx context.Context, id, actor string, ids []string) error {
+	return r.SetMediaVisibility(ctx, id, actor, VisibilityRestricted, ids)
+}
+
+func (r *repository) RenameFolder(ctx context.Context, id, actor, name string) error {
+	return withTx(ctx, r.conn, func(tx *sql.Tx) error {
+		s, err := folderPermissions.checkOwner(ctx, tx, id, actor)
+		if err != nil {
+			return err
+		}
+		if s.deleted != nil {
+			return ErrTrashState
+		}
+		_, err = tx.ExecContext(ctx, "UPDATE folders SET name=? WHERE id=?", name, id)
 		return err
 	})
-}
-
-func (r *repository) SetFolderPermissions(ctx context.Context, folderID, actor string, userIDs []string) error {
-	return folderPermissions.replace(ctx, r.conn, folderID, actor, userIDs)
-}
-
-func (r *repository) SetMediaPermissions(ctx context.Context, mediaID, actor string, userIDs []string) error {
-	return mediaPermissions.replace(ctx, r.conn, mediaID, actor, userIDs)
-}
-
-func (r *repository) TrashFolder(ctx context.Context, id, actor string) error {
-	return folderPermissions.moveToTrash(ctx, r.conn, id, actor)
-}
-
-func (r *repository) TrashMedia(ctx context.Context, id, actor string) error {
-	return mediaPermissions.moveToTrash(ctx, r.conn, id, actor)
 }
