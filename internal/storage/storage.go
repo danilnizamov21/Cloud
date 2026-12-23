@@ -9,6 +9,6 @@ import (
 type Store interface {
 	Save(id uuid.UUID, src io.Reader) error
 	Open(id uuid.UUID) (io.ReadSeekCloser, error)
-	// Remove удаляет файл при откате незавершённой загрузки.
+	// Remove удаляет объект при откате загрузки или окончательной очистке корзины.
 	Remove(id uuid.UUID) error
 }
