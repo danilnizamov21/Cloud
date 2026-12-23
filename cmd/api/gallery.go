@@ -8,6 +8,7 @@ import (
 	"log"
 	"mime"
 	"net/http"
+	"strings"
 	"time"
 	"uuid"
 
@@ -43,15 +44,26 @@ type gallery struct {
 }
 
 type galleryItem struct {
+	db.MediaMetadata
 	ID             string    `json:"id"`
 	Name           string    `json:"name"`
 	Type           string    `json:"type"`
 	Size           int64     `json:"size"`
 	FolderID       *string   `json:"folder_id"`
-	OwnerID        string    `json:"owner_id"`
 	Visibility     string    `json:"visibility"`
 	AllowedUserIDs []string  `json:"allowed_user_ids,omitempty"`
 	Created        time.Time `json:"created"`
+}
+
+func galleryItemFor(m db.MediaItem, actor string) galleryItem {
+	item := galleryItem{
+		MediaMetadata: m.Metadata(actor), ID: m.ID, Name: m.OriginalName, Type: m.MediaType, Size: m.SizeBytes,
+		Created: m.CreatedAt, FolderID: m.FolderID, Visibility: m.Visibility,
+	}
+	if m.OwnerID == actor {
+		item.AllowedUserIDs = m.AllowedUserIDs
+	}
+	return item
 }
 
 func galleryError(w http.ResponseWriter, err error) {
@@ -81,14 +93,7 @@ func (g gallery) list(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if ok {
-			item := galleryItem{
-				ID: m.ID, Name: m.OriginalName, Type: m.MediaType, Size: m.SizeBytes,
-				Created: m.CreatedAt, FolderID: m.FolderID, OwnerID: m.OwnerID, Visibility: m.Visibility,
-			}
-			if m.OwnerID == user.ID {
-				item.AllowedUserIDs = m.AllowedUserIDs
-			}
-			out = append(out, item)
+			out = append(out, galleryItemFor(m, user.ID))
 		}
 	}
 	reply(w, http.StatusOK, map[string]any{
@@ -113,6 +118,17 @@ func (g gallery) file(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		http.NotFound(w, r)
 		return
+	}
+	// Сохраняем бинарную выдачу для img, video, Range и скачивания.
+	w.Header().Add("Vary", "Accept")
+	if !r.URL.Query().Has("download") && r.Header.Get("Range") == "" {
+		for _, accept := range strings.Split(r.Header.Get("Accept"), ",") {
+			kind, params, _ := mime.ParseMediaType(accept)
+			if kind == "application/json" && params["q"] != "0" {
+				reply(w, http.StatusOK, galleryItemFor(m, user.ID))
+				return
+			}
+		}
 	}
 	key, err := uuid.Parse(m.StorageKey)
 	if err != nil {

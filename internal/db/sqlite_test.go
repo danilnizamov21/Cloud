@@ -150,6 +150,7 @@ func TestMediaAndPermissions(t *testing.T) {
 	if err := repo.CreateMediaItem(ctx, item); err != nil {
 		t.Fatal(err)
 	}
+	item.OwnerDisplayName = "Dev 1"
 	if got, err := repo.GetMediaItem(ctx, item.ID); err != nil || !reflect.DeepEqual(got, item) {
 		t.Fatalf("media = %+v, err = %v", got, err)
 	}

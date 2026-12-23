@@ -54,6 +54,7 @@ function promptLogin(error = '') {
   userID = '';
   listFolders.replaceChildren();
   items = [];
+  displayed = [];
   gallery.replaceChildren();
   choose.disabled = true;
   $('main').hidden = $('.account').hidden = true;
@@ -130,7 +131,7 @@ function mediaElement(item, full) {
     el.playsInline = true;
     el.preload = full ? 'metadata' : 'none';
   } else {
-    el.alt = '';
+    el.alt = full ? item.original_name : '';
     el.loading = full ? 'eager' : 'lazy';
   }
   el.addEventListener('error', () => {
@@ -144,21 +145,140 @@ function fileURL(item) {
   return api + '/' + encodeURIComponent(item.id) + (trash ? '?trash=1' : '');
 }
 
-function show(item) {
-  $('#mediaActions').hidden = item.owner_id !== userID;
-  $('#editMedia').hidden = trash;
-  $('#trashMedia').textContent = trash ? 'Восстановить' : 'В корзину';
-  $('#trashMedia').onclick = () => move(item, false);
-  $('#editMedia').onclick = () => { viewer.close(); editResource(item, false); };
-  $('#filename').textContent = item.name;
-  $('#download').href = fileURL(item) + (trash ? '&download' : '?download');
-  $('#details').textContent = [item.author?.display_name, size(item.size), new Date(item.created).toLocaleString('ru')].filter(Boolean).join(' · ');
-  $('#preview').replaceChildren(mediaElement(item, true));
-  viewer.showModal();
+const stage = $('#stage');
+const fullscreen = $('#fullscreen');
+const dateFormat = new Intl.DateTimeFormat(undefined, {dateStyle:'medium', timeStyle:'short'});
+let displayed = [];
+let viewing = null;
+
+function displayTime(selector, value) {
+  const el = $(selector);
+  el.dateTime = value;
+  el.textContent = dateFormat.format(new Date(value));
 }
+
+function updateNavigation() {
+  const i = displayed.findIndex(m => m.id === viewing);
+  $('#previous').disabled = i <= 0;
+  $('#next').disabled = i < 0 || i === displayed.length - 1;
+  $('#position').textContent = (i+1) + ' / ' + displayed.length + (page?.more ? '+' : '');
+  // Подгружаем соседнюю страницу, пока пользователь смотрит последние кадры.
+  if (i >= displayed.length - 2 && page?.more && !page.error) loadFolderMedia(page);
+}
+
+function show(item) {
+  viewing = item.id;
+  const actions = $('#mediaActions');
+  actions.replaceChildren();
+  actions.hidden = !(item.can_delete && item.owner_id === userID);
+  if (!actions.hidden) {
+    if (!trash) {
+      const access = document.createElement('button');
+      access.id = 'editMedia';
+      access.textContent = 'Доступ';
+      access.onclick = () => { viewer.close(); editResource(item, false); };
+      actions.append(access);
+    }
+    const remove = document.createElement('button');
+    remove.id = 'trashMedia';
+    remove.textContent = trash ? 'Восстановить' : 'В корзину';
+    remove.onclick = () => move(item, false);
+    actions.append(remove);
+  }
+  $('#filename').textContent = item.original_name;
+  $('#fileAuthor').textContent = item.owner_display_name;
+  $('#fileSize').textContent = size(item.size);
+  displayTime('#takenAt', item.taken_at);
+  displayTime('#uploadedAt', item.created_at);
+  $('#download').href = fileURL(item) + (trash ? '&download' : '?download');
+  $('#preview').replaceChildren(mediaElement(item, true));
+  fullscreen.hidden = item.type !== 'image' && !viewer.classList.contains('immersive');
+  updateNavigation();
+  if (!viewer.open) viewer.showModal();
+}
+
+function step(direction) {
+  const i = displayed.findIndex(m => m.id === viewing);
+  if (i < 0) return;
+  const item = displayed[i + direction];
+  if (item) show(item);
+}
+
+function setImmersive(active) {
+  viewer.classList.toggle('immersive',active);
+  // При переходе на видео кнопка выхода должна оставаться доступной.
+  fullscreen.hidden = !active && displayed.find(m => m.id === viewing)?.type !== 'image';
+  fullscreen.setAttribute('aria-pressed',active);
+  $('#fullscreen span').textContent = active ? 'Вернуться' : 'Во весь экран';
+  $('#fullscreen path').setAttribute('d',active ?
+    'M10 4v6H4m16 0h-6V4M4 14h6v6m4 0v-6h6' :
+    'M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6');
+}
+
+async function leaveFullscreen() {
+  if (document.fullscreenElement === stage) {
+    try {
+      await document.exitFullscreen();
+    } catch {
+      if (document.fullscreenElement === stage) return;
+    }
+  }
+  setImmersive(false);
+}
+
+fullscreen.onclick = async () => {
+  if (viewer.classList.contains('immersive')) return leaveFullscreen();
+  setImmersive(true);
+  fullscreen.focus({preventScroll:true});
+  // Встроенные браузеры могут запрещать Fullscreen API. CSS уже развернул диалог.
+  try {
+    await stage.requestFullscreen?.();
+  } catch {
+    return;
+  }
+  if (!viewer.open || !viewer.classList.contains('immersive')) await leaveFullscreen();
+};
+document.addEventListener('fullscreenchange', () => {
+  if (!document.fullscreenElement) setImmersive(false);
+});
+$('#previous').onclick = () => step(-1);
+$('#next').onclick = () => step(1);
+let swipeStart = null;
+stage.addEventListener('touchstart', e => {
+  swipeStart = viewer.classList.contains('immersive') && e.target instanceof HTMLImageElement &&
+    e.touches.length === 1 ? e.touches[0] : null;
+}, {passive:true});
+stage.addEventListener('touchcancel', () => { swipeStart = null; });
+stage.addEventListener('touchend', e => {
+  const start = swipeStart;
+  swipeStart = null;
+  if (!start || e.touches.length || !viewer.classList.contains('immersive')) return;
+  const dx = e.changedTouches[0].clientX - start.clientX;
+  const dy = e.changedTouches[0].clientY - start.clientY;
+  if (Math.abs(dx) >= 50 && Math.abs(dx) > Math.abs(dy) * 1.5) step(dx < 0 ? 1 : -1);
+}, {passive:true});
 $('#closeViewer').onclick = () => viewer.close();
-viewer.onclose = () => $('#preview').replaceChildren();
-viewer.onclick = e => { if (e.target === viewer) viewer.close(); };
+// На границе списка нажатая кнопка отключается и браузер переводит фокус на body.
+document.addEventListener('keydown', e => {
+  if (!viewer.open || e.altKey || e.ctrlKey || e.metaKey || e.target instanceof HTMLVideoElement) return;
+  if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+    e.preventDefault();
+    step(e.key === 'ArrowLeft' ? -1 : 1);
+  }
+});
+viewer.oncancel = e => {
+  if (viewer.classList.contains('immersive')) {
+    e.preventDefault();
+    leaveFullscreen();
+  }
+};
+viewer.onclose = () => {
+  viewing = null;
+  leaveFullscreen();
+  $('#preview').replaceChildren();
+  $('#mediaActions').replaceChildren();
+};
+viewer.onclick = e => { if (e.target === viewer && !viewer.classList.contains('immersive')) viewer.close(); };
 
 function card(item) {
   if (cards.has(item)) return cards.get(item);
@@ -170,10 +290,10 @@ function card(item) {
   title.textContent = item.name;
   const meta = document.createElement('small');
   meta.textContent = size(item.size) + ' · ' + new Date(item.created).toLocaleDateString('ru');
-  if (item.author) {
+  if (item.owner_display_name) {
     const author = document.createElement('span');
     author.className = 'author';
-    author.textContent = item.author.display_name;
+    author.textContent = item.owner_display_name;
     meta.prepend(author);
   }
   button.title = item.name;
@@ -270,7 +390,12 @@ function render() {
   if (sortBy.value === 'size') shown.sort((a,b) => b.size - a.size);
   if (sortBy.value === 'name') shown.sort((a,b) => a.name.localeCompare(b.name, 'ru', { numeric:true }));
   $('#count').textContent = (pending ? 'Показано ' : '') + count(shown.length);
+  displayed = shown;
   gallery.replaceChildren(...shown.map(card));
+  if (viewer.open) {
+    if (displayed.some(m => m.id === viewing)) updateNavigation();
+    else viewer.close();
+  }
   $('#empty').hidden = pending || shown.length + visibleFolders.length > 0;
   $('#empty h3').textContent = term || filter ? 'Ничего не найдено' : trash ? 'Корзина пуста' : current ? 'Папка пуста' : 'В медиатеке пока пусто';
   $('#empty p').textContent = term || filter ? 'Измените запрос или выберите другой фильтр.' :
@@ -333,6 +458,7 @@ function send(file, label, parent) {
   return new Promise((resolve, reject) => {
     const body = new FormData();
     if (parent) body.append('folder_id', parent);
+    if (Number.isFinite(file.lastModified)) body.append('lastModified', String(file.lastModified));
     body.append('file', file);
     const xhr = new XMLHttpRequest();
     xhr.open('POST', api + '/upload');

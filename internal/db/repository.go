@@ -174,17 +174,18 @@ func (r *repository) CreateUpload(ctx context.Context, m MediaItem, detectedType
 	})
 }
 
-const selectMedia = `SELECT id, owner_id, folder_id, storage_key, thumb_key,
-		original_name, mime_type, media_type, size_bytes, taken_at, year_group, visibility, deleted_at, created_at,
-		(SELECT json_group_array(user_id ORDER BY user_id) FROM media_permissions WHERE media_id=media_items.id)
-		FROM media_items`
+const selectMedia = `SELECT m.id, m.owner_id, m.folder_id, m.storage_key, m.thumb_key,
+		m.original_name, m.mime_type, m.media_type, m.size_bytes, m.taken_at, m.year_group,
+		m.visibility, m.deleted_at, m.created_at, u.display_name,
+		(SELECT json_group_array(user_id ORDER BY user_id) FROM media_permissions WHERE media_id=m.id)
+		FROM media_items m JOIN users u ON u.id=m.owner_id`
 
 func (r *repository) GetMediaItem(ctx context.Context, id string) (MediaItem, error) {
-	return scanMedia(r.conn.QueryRowContext(ctx, selectMedia+" WHERE id=?", id))
+	return scanMedia(r.conn.QueryRowContext(ctx, selectMedia+" WHERE m.id=?", id))
 }
 
 func (r *repository) ListMedia(ctx context.Context, trash bool) ([]MediaItem, error) {
-	rows, err := r.conn.QueryContext(ctx, selectMedia+" WHERE (deleted_at IS NOT NULL)=? ORDER BY created_at DESC, id", trash)
+	rows, err := r.conn.QueryContext(ctx, selectMedia+" WHERE (m.deleted_at IS NOT NULL)=? ORDER BY m.created_at DESC, m.id", trash)
 	if err != nil {
 		return nil, err
 	}
@@ -207,7 +208,7 @@ func scanMedia(row interface{ Scan(...any) error }) (MediaItem, error) {
 	var ids []byte
 	err := row.Scan(
 		&m.ID, &m.OwnerID, &m.FolderID, &m.StorageKey, &m.ThumbKey, &m.OriginalName, &m.MimeType,
-		&m.MediaType, &m.SizeBytes, &taken, &m.YearGroup, &m.Visibility, &deleted, &created, &ids)
+		&m.MediaType, &m.SizeBytes, &taken, &m.YearGroup, &m.Visibility, &deleted, &created, &m.OwnerDisplayName, &ids)
 	if err != nil {
 		return MediaItem{}, err
 	}

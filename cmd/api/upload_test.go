@@ -256,3 +256,75 @@ func TestRevokeDuringStreamingUpload(t *testing.T) {
 		t.Fatalf("media: %v %v", items, err)
 	}
 }
+
+func TestUploadDatePriority(t *testing.T) {
+	a := testFamily(t)
+	// Минимальный APP1 с TIFF DateTimeOriginal без часового пояса.
+	jpeg := []byte("\xff\xd8\xff\xe1\x00\x36Exif\x00\x00" +
+		"II\x2a\x00\x08\x00\x00\x00\x01\x00" +
+		"\x03\x90\x02\x00\x14\x00\x00\x00\x1a\x00\x00\x00\x00\x00\x00\x00" +
+		"2019:05:04 10:11:12\x00\xff\xd9")
+	png := testPNG(t)
+	client := "2022-01-03T11:00:00+02:00"
+	for _, tc := range []struct {
+		name                   string
+		data                   []byte
+		client, modified, want string
+	}{
+		{"exif.jpg", jpeg, client, "1609459200000", "2019-05-04T10:11:12Z"},
+		{"client.png", png, client, "1609459200000", "2022-01-03T09:00:00Z"},
+		{"browser.png", png, "", "1609459200123", "2021-01-01T00:00:00.123Z"},
+		{"missing.png", png, "", "", ""},
+		{"broken.jpg", jpeg[:24], "invalid", "not-a-number", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var body bytes.Buffer
+			form := multipart.NewWriter(&body)
+			if tc.modified != "" {
+				if err := form.WriteField("lastModified", tc.modified); err != nil {
+					t.Fatal(err)
+				}
+			}
+			part, err := form.CreateFormFile("file", tc.name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := part.Write(tc.data); err != nil {
+				t.Fatal(err)
+			}
+			if tc.client != "" {
+				if err := form.WriteField("client_created_at", tc.client); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := form.Close(); err != nil {
+				t.Fatal(err)
+			}
+			req := httptest.NewRequest("POST", uploadURL, &body)
+			req.Header.Set("Content-Type", form.FormDataContentType())
+			var result uploadResponse
+			raw := a.do("u-2", req, 201)
+			if err := json.Unmarshal([]byte(raw), &result); err != nil {
+				t.Fatal(err)
+			}
+			want := tc.want
+			if want == "" {
+				want = result.CreatedAt.Format(time.RFC3339Nano)
+			}
+			if result.CreatedAt.IsZero() || result.TakenAt.Format(time.RFC3339Nano) != want {
+				t.Fatalf("wrong dates: %s, want %s", raw, want)
+			}
+			m, err := a.repo.GetMediaItem(t.Context(), result.ID.String())
+			if err != nil || m.TakenAt == nil || !m.TakenAt.Equal(result.TakenAt) || !m.CreatedAt.Equal(result.CreatedAt) {
+				t.Fatalf("stored dates: %+v %v", m, err)
+			}
+			detail := httptest.NewRequest("GET", "/api/v1/media/"+m.ID, nil)
+			detail.Header.Set("Accept", "application/json")
+			var metadata db.MediaMetadata
+			if err := json.Unmarshal([]byte(a.do("u-3", detail, 200)), &metadata); err != nil ||
+				!metadata.TakenAt.Equal(result.TakenAt) || !metadata.CreatedAt.Equal(result.CreatedAt) {
+				t.Fatalf("API dates: %+v %v", metadata, err)
+			}
+		})
+	}
+}

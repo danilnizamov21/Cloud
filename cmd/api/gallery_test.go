@@ -89,6 +89,11 @@ func TestGalleryAccess(t *testing.T) {
 		if len(response.Items) != tc.want || strings.Contains(rec.Body.String(), "storage_key") {
 			t.Fatalf("unexpected gallery for %q: %s", tc.user, rec.Body)
 		}
+		for _, item := range response.Items {
+			if !item.TakenAt.Equal(now) || !item.CreatedAt.Equal(now) {
+				t.Fatalf("legacy item without taken_at: %+v", item)
+			}
+		}
 		for _, path := range tc.hidden {
 			if got := request(path+"?download", tc.user, "").Code; got != http.StatusNotFound {
 				t.Errorf("hidden item %s, user %q: got %d", path, tc.user, got)
@@ -106,4 +111,52 @@ func TestGalleryAccess(t *testing.T) {
 	if rec.Code != http.StatusOK || rec.Header().Get("Content-Disposition") != "attachment; filename=family.mp4" {
 		t.Errorf("download: %d %v", rec.Code, rec.Header())
 	}
+}
+
+func TestViewerMetadata(t *testing.T) {
+	a := testFamily(t)
+	f := a.folder(`{"name":"View","upload_policy":"members"}`)
+	id := a.upload("u-3", f.ID, 201)
+	path := "/api/v1/media/" + id
+	for _, actor := range []string{"u-3", "u-2", "u-1"} {
+		check := func(raw json.RawMessage) {
+			t.Helper()
+			var got struct {
+				ID        string    `json:"id"`
+				OwnerID   string    `json:"owner_id"`
+				Author    string    `json:"owner_display_name"`
+				Name      string    `json:"original_name"`
+				CanDelete *bool     `json:"can_delete"`
+				Taken     time.Time `json:"taken_at"`
+				Created   time.Time `json:"created_at"`
+			}
+			if err := json.Unmarshal(raw, &got); err != nil {
+				t.Fatal(err)
+			}
+			if got.ID != id || got.OwnerID != "u-3" || got.Author != "Dev 3" || got.Name != "sample.png" ||
+				got.CanDelete == nil || *got.CanDelete != (actor == "u-3") || got.Created.IsZero() ||
+				!got.Taken.Equal(got.Created) || strings.Contains(string(raw), "storage_key") {
+				t.Fatalf("metadata for %s: %s", actor, raw)
+			}
+		}
+		for _, url := range []string{"media", "folders/" + f.ID + "/media"} {
+			var list struct {
+				Items []json.RawMessage `json:"items"`
+			}
+			if err := json.Unmarshal([]byte(a.call(actor, "GET", url, "", 200)), &list); err != nil || len(list.Items) != 1 {
+				t.Fatalf("list: %+v %v", list, err)
+			}
+			check(list.Items[0])
+		}
+		req := httptest.NewRequest("GET", path, nil)
+		req.Header.Set("Accept", "application/json")
+		check([]byte(a.do(actor, req, 200)))
+		if actor != "u-3" {
+			a.call(actor, "DELETE", "media/"+id, "", 403)
+		}
+	}
+	a.call("u-3", "PATCH", "media/"+id+"/visibility", `{"visibility":"restricted","allowed_user_ids":["u-2"]}`, 204)
+	req := httptest.NewRequest("GET", path, nil)
+	req.Header.Set("Accept", "application/json")
+	a.do("u-1", req, 404)
 }

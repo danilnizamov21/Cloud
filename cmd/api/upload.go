@@ -8,6 +8,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"path"
+	"strconv"
 	"strings"
 	"time"
 	"uuid"
@@ -29,6 +30,24 @@ type uploadResponse struct {
 	OriginalName string    `json:"original_name"`
 	ContentType  string    `json:"content_type"`
 	Size         int64     `json:"size"`
+	TakenAt      time.Time `json:"taken_at"`
+	CreatedAt    time.Time `json:"created_at"`
+}
+
+func clientDate(value string) time.Time {
+	t, err := time.Parse(time.RFC3339Nano, value)
+	if err != nil {
+		ms, err := strconv.ParseInt(value, 10, 64)
+		if err != nil {
+			return time.Time{}
+		}
+		t = time.UnixMilli(ms)
+	}
+	t = t.UTC()
+	if t.Year() < 1 || t.Year() > 9999 {
+		return time.Time{}
+	}
+	return t
 }
 
 // multipart-заголовки и folder_id не уменьшают лимит размера самого файла.
@@ -59,7 +78,7 @@ func (h uploadHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 
-	seenFolder := false
+	fields := make(map[string]string)
 	for {
 		part, err := reader.NextRawPart()
 		if err == io.EOF {
@@ -69,24 +88,26 @@ func (h uploadHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			multipartError(w, err)
 			return
 		}
-		switch part.FormName() {
-		case "folder_id":
-			if seenFolder || part.FileName() != "" {
-				http.Error(w, "invalid folder_id", http.StatusBadRequest)
+		field := part.FormName()
+		switch field {
+		case "folder_id", "client_created_at", "lastModified":
+			if _, seen := fields[field]; seen || part.FileName() != "" {
+				http.Error(w, "invalid "+field, http.StatusBadRequest)
 				return
 			}
-			seenFolder = true
 			value, err := io.ReadAll(io.LimitReader(part, 257))
 			if err != nil {
 				multipartError(w, err)
 				return
 			}
 			if len(value) > 256 {
-				http.Error(w, "invalid folder_id", http.StatusBadRequest)
+				http.Error(w, "invalid "+field, http.StatusBadRequest)
 				return
 			}
-			if parent := strings.TrimSpace(string(value)); parent != "" {
-				item.FolderID = &parent
+			text := strings.TrimSpace(string(value))
+			fields[field] = text
+			if field == "folder_id" && text != "" {
+				item.FolderID = &text
 			}
 		case "file":
 			if saved {
@@ -115,6 +136,29 @@ func (h uploadHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	item.CreatedAt = time.Now().UTC()
+	var taken time.Time
+	if item.MediaType == "image" {
+		file, err := h.store.Open(id)
+		if err != nil {
+			uploadFailure(w, err)
+			return
+		}
+		taken, err = media.EXIFDate(file, item.SizeBytes, item.MimeType)
+		if err := errors.Join(err, file.Close()); err != nil {
+			uploadFailure(w, err)
+			return
+		}
+	}
+	if taken.IsZero() {
+		taken = clientDate(fields["client_created_at"])
+	}
+	if taken.IsZero() {
+		taken = clientDate(fields["lastModified"])
+	}
+	if taken.IsZero() {
+		taken = item.CreatedAt
+	}
+	item.TakenAt = &taken
 	if err := h.repo.CreateUpload(r.Context(), item, item.MimeType); err != nil {
 		resourceError(w, r, err)
 		return
@@ -122,6 +166,7 @@ func (h uploadHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	saved = false
 	reply(w, http.StatusCreated, uploadResponse{
 		ID: id, OriginalName: item.OriginalName, ContentType: item.MimeType, Size: item.SizeBytes,
+		TakenAt: taken, CreatedAt: item.CreatedAt,
 	})
 }
 

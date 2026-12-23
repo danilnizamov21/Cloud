@@ -111,14 +111,34 @@
     </section>
   </main>
   <dialog id="viewer" aria-label="Просмотр файла">
-    <div class="dialogBar"><strong id="filename"></strong><a id="download" download>Скачать</a>
-      <button id="closeViewer" aria-label="Закрыть"><svg><use href="#close"/></svg></button>
+    <div id="stage">
+      <div id="preview"></div>
+      <span id="position" aria-live="polite"></span>
+      <button id="previous" class="step" aria-label="Предыдущее" title="Предыдущее (←)">
+        <svg viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></svg>
+      </button>
+      <button id="next" class="step" aria-label="Следующее" title="Следующее (→)">
+        <svg viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></svg>
+      </button>
+      <button id="fullscreen" aria-pressed="false">
+        <svg viewBox="0 0 24 24"><path d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6"/></svg>
+        <span>Во весь экран</span>
+      </button>
     </div>
-    <div id="preview"></div>
-    <div id="details"></div>
-    <div class="actions" id="mediaActions" hidden>
-      <button id="editMedia">Доступ</button><button id="trashMedia"></button>
-    </div>
+    <aside id="details">
+      <div class="dialogBar"><strong>Сведения</strong>
+        <button id="closeViewer" aria-label="Закрыть" title="Закрыть (Esc)" autofocus><svg><use href="#close"/></svg></button>
+      </div>
+      <h2 id="filename" aria-live="polite"></h2>
+      <dl>
+        <div><dt>Автор</dt><dd id="fileAuthor"></dd></div>
+        <div><dt>Размер</dt><dd id="fileSize"></dd></div>
+        <div><dt>Дата съёмки</dt><dd><time id="takenAt"></time></dd></div>
+        <div><dt>Дата загрузки</dt><dd><time id="uploadedAt"></time></dd></div>
+      </dl>
+      <a id="download" class="primary" download>Скачать оригинал</a>
+      <div class="actions" id="mediaActions" hidden></div>
+    </aside>
   </dialog>
   <dialog class="panel" id="editor" aria-labelledby="editorTitle">
     <form class="fields" id="editForm">
