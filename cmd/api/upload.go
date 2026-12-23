@@ -1,11 +1,10 @@
 package main
 
 import (
-	"encoding/json"
+	"bufio"
 	"errors"
 	"io"
 	"log"
-	"mime"
 	"mime/multipart"
 	"net/http"
 	"path"
@@ -15,6 +14,7 @@ import (
 
 	"cloud/internal/auth"
 	"cloud/internal/db"
+	"cloud/internal/media"
 	"cloud/internal/storage"
 )
 
@@ -31,109 +31,159 @@ type uploadResponse struct {
 	Size         int64     `json:"size"`
 }
 
+// multipart-заголовки и folder_id не уменьшают лимит размера самого файла.
+const multipartOverhead = 1 << 20
+
 func (h uploadHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if r.ContentLength > h.limit {
-		http.Error(w, "request too large", http.StatusRequestEntityTooLarge)
+	maxBody := h.limit + multipartOverhead
+	if r.ContentLength > maxBody {
+		http.Error(w, "file too large", http.StatusRequestEntityTooLarge)
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, h.limit)
-	// Файлы больше 1 МиБ multipart временно сохраняет на диске.
-	err := r.ParseMultipartForm(1 << 20)
-	if err == nil {
-		// Лимит включает и данные после последней границы multipart.
-		_, err = io.Copy(io.Discard, r.Body)
-	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxBody)
+	reader, err := r.MultipartReader()
 	if err != nil {
-		if _, tooLarge := errors.AsType[*http.MaxBytesError](err); tooLarge || errors.Is(err, multipart.ErrMessageTooLarge) {
-			http.Error(w, "request too large", http.StatusRequestEntityTooLarge)
-		} else {
-			http.Error(w, "invalid multipart/form-data", http.StatusBadRequest)
-		}
+		http.Error(w, "expected multipart/form-data", http.StatusBadRequest)
 		return
 	}
 
-	files := r.MultipartForm.File["file"]
-	if len(files) != 1 || len(r.MultipartForm.File) != 1 || files[0].Size == 0 {
-		http.Error(w, "expected one non-empty file in field file", http.StatusBadRequest)
-		return
-	}
-	header := files[0]
-	name := path.Base(strings.ReplaceAll(header.Filename, `\`, "/"))
-	if name == "." || name == ".." || name == "/" {
-		http.Error(w, "invalid file name", http.StatusBadRequest)
-		return
-	}
-
-	file, err := header.Open()
-	if err != nil {
-		uploadFailure(w, err)
-		return
-	}
+	id := uuid.NewV4()
+	item := db.MediaItem{ID: id.String(), StorageKey: id.String(), OwnerID: auth.CurrentUser(r.Context()).ID, Visibility: db.VisibilityAll}
+	saved := false
 	defer func() {
-		if err := file.Close(); err != nil {
-			log.Printf("close upload: %v", err)
+		// folder_id и ошибки multipart могут прийти после файла.
+		if saved {
+			if err := h.store.Remove(id); err != nil {
+				log.Printf("rollback upload %s: %v", id, err)
+			}
 		}
 	}()
 
-	var prefix [512]byte
-	n, err := file.ReadAt(prefix[:], 0)
-	if err != nil && !errors.Is(err, io.EOF) {
-		uploadFailure(w, err)
-		return
-	}
-	contentType := http.DetectContentType(prefix[:n])
-	if contentType == "application/octet-stream" {
-		// Для HEIC, MOV и других форматов без сигнатуры в net/http.
-		contentType = mime.TypeByExtension(path.Ext(name))
-	}
-	mediaType, _, _ := strings.Cut(contentType, "/")
-	if mediaType != "image" && mediaType != "video" {
-		http.Error(w, "expected image or video", http.StatusUnsupportedMediaType)
-		return
-	}
-	ownerID := auth.CurrentUser(r.Context()).ID
-	var folderID *string
-	if values := r.MultipartForm.Value["folder_id"]; len(values) > 1 {
-		http.Error(w, "multiple folder_id fields", http.StatusBadRequest)
-		return
-	} else if len(values) == 1 {
-		if parent := strings.TrimSpace(values[0]); parent != "" {
-			if err := h.repo.CheckDestination(r.Context(), parent, ownerID); err != nil {
-				resourceError(w, r, err)
-				return
-			}
-			folderID = &parent
+	seenFolder := false
+	for {
+		part, err := reader.NextRawPart()
+		if err == io.EOF {
+			break
 		}
-	}
-	id := uuid.NewV4()
-	if err := h.store.Save(id, file); err != nil {
-		uploadFailure(w, err)
-		return
-	}
-	item := db.MediaItem{
-		ID: id.String(), OwnerID: ownerID, FolderID: folderID, StorageKey: id.String(),
-		OriginalName: name, MimeType: contentType, MediaType: mediaType,
-		SizeBytes: header.Size, Visibility: db.VisibilityAll, CreatedAt: time.Now().UTC(),
-	}
-	if err := h.repo.CreateMediaItem(r.Context(), item); err != nil {
-		if cleanupErr := h.store.Remove(id); cleanupErr != nil {
-			uploadFailure(w, errors.Join(err, cleanupErr))
+		if err != nil {
+			multipartError(w, err)
 			return
 		}
+		switch part.FormName() {
+		case "folder_id":
+			if seenFolder || part.FileName() != "" {
+				http.Error(w, "invalid folder_id", http.StatusBadRequest)
+				return
+			}
+			seenFolder = true
+			value, err := io.ReadAll(io.LimitReader(part, 257))
+			if err != nil {
+				multipartError(w, err)
+				return
+			}
+			if len(value) > 256 {
+				http.Error(w, "invalid folder_id", http.StatusBadRequest)
+				return
+			}
+			if parent := strings.TrimSpace(string(value)); parent != "" {
+				item.FolderID = &parent
+			}
+		case "file":
+			if saved {
+				http.Error(w, "expected one file", http.StatusBadRequest)
+				return
+			}
+			saved = h.saveFile(w, r, part, id, &item)
+			if !saved {
+				return
+			}
+			if item.SizeBytes > h.limit {
+				http.Error(w, "file too large", http.StatusRequestEntityTooLarge)
+				return
+			}
+		default:
+			http.Error(w, "unexpected multipart field", http.StatusBadRequest)
+			return
+		}
+	}
+	if !saved {
+		http.Error(w, "missing file", http.StatusBadRequest)
+		return
+	}
+	if _, err := io.Copy(io.Discard, r.Body); err != nil {
+		multipartError(w, err)
+		return
+	}
+	item.CreatedAt = time.Now().UTC()
+	if err := h.repo.CreateUpload(r.Context(), item, item.MimeType); err != nil {
 		resourceError(w, r, err)
 		return
 	}
+	saved = false
+	reply(w, http.StatusCreated, uploadResponse{
+		ID: id, OriginalName: item.OriginalName, ContentType: item.MimeType, Size: item.SizeBytes,
+	})
+}
 
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusCreated)
-	if err := json.NewEncoder(w).Encode(uploadResponse{
-		ID:           id,
-		OriginalName: name,
-		ContentType:  contentType,
-		Size:         header.Size,
-	}); err != nil {
-		log.Printf("write upload response: %v", err)
+// saveFile возвращает true, когда в хранилище создан объект, требующий
+// отката при последующей ошибке. Peek не забирает префикс из потока.
+func (h uploadHandler) saveFile(w http.ResponseWriter, r *http.Request, part *multipart.Part, id uuid.UUID, item *db.MediaItem) bool {
+	name := path.Base(strings.ReplaceAll(part.FileName(), `\`, "/"))
+	if name == "." || name == ".." || name == "/" {
+		http.Error(w, "invalid file name", http.StatusBadRequest)
+		return false
 	}
+	file := bufio.NewReader(part)
+	prefix, err := file.Peek(int(min(h.limit+1, 4096)))
+	if err != nil && err != io.EOF {
+		multipartError(w, err)
+		return false
+	}
+	if len(prefix) == 0 {
+		http.Error(w, "empty file", http.StatusBadRequest)
+		return false
+	}
+	if int64(len(prefix)) > h.limit {
+		http.Error(w, "file too large", http.StatusRequestEntityTooLarge)
+		return false
+	}
+	item.OriginalName = name
+	item.MimeType = media.DetectType(prefix, name)
+	if item.FolderID != nil {
+		if err := h.repo.CheckUpload(r.Context(), *item.FolderID, item.OwnerID, item.MimeType); err != nil {
+			resourceError(w, r, err)
+			return false
+		}
+	}
+	if item.MimeType == "" {
+		resourceError(w, r, db.ErrUnsupportedMedia)
+		return false
+	}
+	item.MediaType, _, _ = strings.Cut(item.MimeType, "/")
+	stream := &io.LimitedReader{R: file, N: h.limit + 1}
+	if err := h.store.Save(id, stream); err != nil {
+		if errors.Is(err, io.ErrUnexpectedEOF) || tooLarge(err) {
+			multipartError(w, err)
+		} else {
+			uploadFailure(w, err)
+		}
+		return false
+	}
+	item.SizeBytes = h.limit + 1 - stream.N
+	return true
+}
+
+func tooLarge(err error) bool {
+	_, limitExceeded := errors.AsType[*http.MaxBytesError](err)
+	return limitExceeded || errors.Is(err, multipart.ErrMessageTooLarge)
+}
+
+func multipartError(w http.ResponseWriter, err error) {
+	if tooLarge(err) {
+		http.Error(w, "request too large", http.StatusRequestEntityTooLarge)
+		return
+	}
+	http.Error(w, "invalid multipart/form-data", http.StatusBadRequest)
 }
 
 func uploadFailure(w http.ResponseWriter, err error) {

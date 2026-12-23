@@ -7,6 +7,7 @@ const viewer = $('#viewer');
 const drop = $('#drop');
 const choose = $('#choose');
 const files = $('#files');
+const allFormats = files.accept;
 const query = $('#query');
 const notice = $('#notice');
 const sortBy = $('#sortBy');
@@ -14,6 +15,7 @@ const cards = new WeakMap();
 let items = [];
 let folders = [];
 let current = null;
+let page = null;
 let trash = false;
 let userID = '';
 const editor = $('#editor');
@@ -47,6 +49,7 @@ function promptLogin(error = '') {
   editor.close();
   folders = [];
   current = null;
+  page = null;
   trash = false;
   userID = '';
   listFolders.replaceChildren();
@@ -104,8 +107,8 @@ $('#logout').onclick = async () => {
 };
 
 function size(bytes) {
-  const scale = bytes >= 1048576 ? 2 : bytes >= 1024 ? 1 : 0;
-  return (bytes / (1024 ** scale)).toLocaleString('ru', { maximumFractionDigits: 1 }) + ' ' + ['Б','КБ','МБ'][scale];
+  const scale = bytes >= 1073741824 ? 3 : bytes >= 1048576 ? 2 : bytes >= 1024 ? 1 : 0;
+  return (bytes / (1024 ** scale)).toLocaleString('ru', { maximumFractionDigits: 1 }) + ' ' + ['Б','КБ','МБ','ГБ'][scale];
 }
 
 function count(n) {
@@ -149,7 +152,7 @@ function show(item) {
   $('#editMedia').onclick = () => { viewer.close(); editResource(item, false); };
   $('#filename').textContent = item.name;
   $('#download').href = fileURL(item) + (trash ? '&download' : '?download');
-  $('#details').textContent = size(item.size) + ' · ' + new Date(item.created).toLocaleString('ru');
+  $('#details').textContent = [item.author?.display_name, size(item.size), new Date(item.created).toLocaleString('ru')].filter(Boolean).join(' · ');
   $('#preview').replaceChildren(mediaElement(item, true));
   viewer.showModal();
 }
@@ -167,6 +170,12 @@ function card(item) {
   title.textContent = item.name;
   const meta = document.createElement('small');
   meta.textContent = size(item.size) + ' · ' + new Date(item.created).toLocaleDateString('ru');
+  if (item.author) {
+    const author = document.createElement('span');
+    author.className = 'author';
+    author.textContent = item.author.display_name;
+    meta.prepend(author);
+  }
   button.title = item.name;
   button.append(thumb, title, meta);
   button.onclick = () => show(item);
@@ -174,13 +183,71 @@ function card(item) {
   return button;
 }
 
+// При переходе в другую папку или обновлении медиатеки старые ответы не применяются.
+async function loadFolderMedia(state) {
+  if (state.loading) return;
+  state.loading = true;
+  state.error = '';
+  $('#more').disabled = true;
+  $('#more').textContent = 'Загружаем…';
+  $('#pageStatus').textContent = '';
+  try {
+    const batchSize = filter || query.value.trim() || sortBy.value !== 'new' ? 100 : 24;
+    const url = resourceURL(state.folder, true) + '/media?limit=' + batchSize + '&offset=' + state.offset;
+    const res = await fetch(url);
+    if (page !== state) return;
+    if (res.status === 401) return promptLogin('Войдите снова.');
+    if (res.status === 404) {
+      navigate(null);
+      await refresh();
+      message('Папка больше недоступна.', true);
+      return;
+    }
+    if (!res.ok) throw new Error();
+    const data = await res.json();
+    if (page !== state) return;
+    for (const file of data.items) {
+      // Общий список содержит настройки доступа, нужные автору при редактировании.
+      state.files.set(file.id, {...state.metadata.get(file.id), ...file,
+        folder_id:state.folder.id, owner_id:file.author.id});
+    }
+    state.offset += data.items.length;
+    state.more = data.has_more;
+  } catch {
+    state.error = 'Не удалось получить содержимое папки.';
+  } finally {
+    state.loading = false;
+    if (page === state) render();
+  }
+}
+
+$('#more').onclick = () => loadFolderMedia(page);
+
+function folderContents(folder, source, term) {
+  if (page?.folder !== folder) {
+    page = {folder, metadata:new Map(source.map(m => [m.id,m])), files:new Map(), offset:0, more:true};
+  }
+  // Поиск и нестандартная сортировка должны учитывать всю папку.
+  const needAll = filter || term || sortBy.value !== 'new';
+  if (page.more && !page.error && (!page.offset || needAll)) loadFolderMedia(page);
+  return [...page.files.values()];
+}
+
 function render() {
   const term = query.value.trim().toLowerCase();
   const folder = folders.find(f => f.id === current);
   if (!folder) current = null;
-  const writable = !trash && (!folder || folder.owner_id === userID);
-  $('#drop').hidden = $('#createFolder').hidden = !writable;
+  const shared = folder && folder.upload_policy !== 'owner';
+  const owner = folder?.owner_id === userID;
+  const writable = !trash && (!folder || folder.can_upload);
+  drop.hidden = !writable;
+  $('#createFolder').hidden = trash || (!!folder && !owner);
+  $('#manageFolder').hidden = trash || !owner;
+  $('#manageFolder').onclick = () => editResource(folder, true);
+  files.accept = shared ? '.jpg,.jpeg,.png,.webp,.heic,.mp4,.mov,.webm' : allFormats;
   $('#drop h1').textContent = folder ? 'Загрузка в «' + folder.name + '»' : 'Загрузите фото и видео';
+  $('#drop p').textContent = shared ? 'Добавляйте фото и видео в формате JPEG, PNG, WebP, HEIC, MP4, MOV или WebM.' :
+    'Перетащите файлы сюда или выберите их на устройстве';
   $('#up').hidden = !folder;
   $('#place').textContent = trash ? 'Корзина' : (folder?.name || '');
   $('#trash').textContent = trash ? 'К медиатеке' : 'Корзина';
@@ -188,15 +255,26 @@ function render() {
   const here = id => trash || (term && !current) || (folderIDs.has(id) ? id : null) === current;
   const visibleFolders = folders.filter(f => here(f.parent_id) && f.name.toLowerCase().includes(term));
   listFolders.replaceChildren(...visibleFolders.map(folderCard));
-  const shown = items.filter(m => here(m.folder_id) && (!filter || filter === m.type) && m.name.toLowerCase().includes(term));
+  let source = items.filter(m => here(m.folder_id));
+  if (folder && !trash) source = folderContents(folder, source, term);
+  else page = null;
+  const pending = page?.more;
+  $('#pagination').hidden = !pending;
+  if (pending && !page.loading) {
+    $('#pageStatus').textContent = page.error;
+    $('#more').disabled = false;
+    $('#more').textContent = page.error ? 'Повторить' : 'Показать ещё';
+  }
+  const shown = source.filter(m => (!filter || filter === m.type) && m.name.toLowerCase().includes(term));
   if (sortBy.value === 'old') shown.reverse();
   if (sortBy.value === 'size') shown.sort((a,b) => b.size - a.size);
   if (sortBy.value === 'name') shown.sort((a,b) => a.name.localeCompare(b.name, 'ru', { numeric:true }));
-  $('#count').textContent = count(shown.length);
+  $('#count').textContent = (pending ? 'Показано ' : '') + count(shown.length);
   gallery.replaceChildren(...shown.map(card));
-  $('#empty').hidden = shown.length + visibleFolders.length > 0;
+  $('#empty').hidden = pending || shown.length + visibleFolders.length > 0;
   $('#empty h3').textContent = term || filter ? 'Ничего не найдено' : trash ? 'Корзина пуста' : current ? 'Папка пуста' : 'В медиатеке пока пусто';
-  $('#empty p').textContent = term || filter ? 'Измените запрос или выберите другой фильтр.' : writable ? 'Здесь появятся ваши фото и видео' : '';
+  $('#empty p').textContent = term || filter ? 'Измените запрос или выберите другой фильтр.' :
+    writable ? 'Здесь появятся ваши фото и видео.' : 'У вас есть доступ для просмотра.';
 }
 
 function select(type) {
@@ -234,15 +312,28 @@ async function refresh() {
   $('#user').textContent = data.display_name;
   $('#avatar').textContent = data.display_name.slice(0,1).toUpperCase();
   $('#limit').textContent = 'До ' + size(limit) + ' на файл';
-  choose.disabled = false;
+  choose.disabled = busy;
   render();
 }
+
+$('#reloadLibrary').onclick = async e => {
+  const button = e.currentTarget;
+  button.disabled = true;
+  message('');
+  try {
+    await refresh();
+  } catch {
+    message('Не удалось обновить медиатеку.', true);
+  } finally {
+    button.disabled = false;
+  }
+};
 
 function send(file, label, parent) {
   return new Promise((resolve, reject) => {
     const body = new FormData();
-    body.append('file', file);
     if (parent) body.append('folder_id', parent);
+    body.append('file', file);
     const xhr = new XMLHttpRequest();
     xhr.open('POST', api + '/upload');
     xhr.upload.onprogress = e => {
@@ -254,7 +345,11 @@ function send(file, label, parent) {
         promptLogin('Срок входа истёк. Войдите снова.');
         return reject(new Error('Требуется вход'));
       }
-      const reason = {400:'Некорректный файл',403:'Нет права на загрузку в папку',404:'Папка не найдена',409:'Папка в корзине',413:'Превышен лимит запроса',415:'Нужны фото или видео'};
+      const reason = {
+        400:'Некорректный файл', 403:'У вас нет права загружать в эту папку',
+        404:'Папка больше недоступна', 409:'Папка в корзине', 413:'Файл больше ' + size(limit),
+        415:'Формат не поддерживается или расширение не соответствует содержимому'
+      };
       reject(new Error(reason[xhr.status] || 'Ошибка сохранения'));
     };
     xhr.onerror = () => reject(new Error('Нет соединения с сервером'));
@@ -274,7 +369,7 @@ async function upload(batch) {
     message(label);
     try {
       if (!file.size) throw new Error('Пустой файл');
-      if (file.size >= limit) throw new Error('Файл слишком большой');
+      if (file.size > limit) throw new Error('Файл слишком большой');
       await send(file, label, parent);
     } catch (e) {
       if (!$('#auth').hidden) {
@@ -287,10 +382,12 @@ async function upload(batch) {
     }
   }
   const done = batch.length - errors.length;
-  if (done) {
-    query.value = '';
-    sortBy.value = 'new';
-    select('');
+  if (done || parent) {
+    if (done) {
+      query.value = '';
+      sortBy.value = 'new';
+      select('');
+    }
     try {
       await refresh();
     } catch {
@@ -331,7 +428,19 @@ function navigate(id) {
 function folderCard(folder) {
   const row = document.createElement('div');
   const open = document.createElement('button');
-  open.textContent = folder.name;
+  const label = document.createElement('span');
+  label.textContent = folder.name;
+  open.append(label);
+  if (folder.upload_policy !== 'owner') {
+    const badge = document.createElement('small');
+    const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    const use = document.createElementNS(icon.namespaceURI, 'use');
+    use.setAttribute('href', '#people');
+    icon.append(use);
+    badge.textContent = folder.can_upload ? 'Общая папка' : 'Только просмотр';
+    badge.prepend(icon);
+    open.append(badge);
+  }
   open.title = folder.name;
   open.disabled = trash;
   open.onclick = () => navigate(folder.id);
@@ -370,6 +479,12 @@ async function change(url, method, body) {
     throw new Error('Войдите снова.');
   }
   if (!res.ok) {
+    if (res.status === 400 && (await res.text()).trim() === 'uploader cannot view parent folder') {
+      throw new Error('Сначала откройте выбранным участникам доступ к родительским папкам.');
+    }
+    if (res.status === 409 && method === 'DELETE' && url.startsWith(folderURL + '/')) {
+      throw new Error('Внутри есть чужие файлы или папки. Только владельцы могут их убрать.');
+    }
     const reasons = {
       400:'Проверьте название и ID участников.',
       403:'Изменять объект может только владелец.',
@@ -407,18 +522,103 @@ edit.elements.visibility.onchange = () => {
   $('#idsField').hidden = edit.elements.visibility.value === 'all';
 };
 
+// Выбранные ID сохраняются независимо от фильтра поиска и состояния списка.
+function uploaderPicker(initial) {
+  const selected = new Set(initial);
+  const picker = $('#uploaderPicker');
+  const search = $('#userSearch');
+  const choices = $('#userChoices');
+  const status = $('#userStatus');
+  const policy = edit.elements.upload_policy;
+  let users;
+  let loading = false;
+  picker.open = false;
+  search.value = '';
+  choices.replaceChildren();
+
+  function summary() {
+    const names = (users || []).filter(u => selected.has(u.id)).map(u => u.display_name);
+    $('#selection').textContent = names.length ? names.join(', ') : 'Выбрать участников';
+  }
+  function draw() {
+    const term = search.value.trim().toLocaleLowerCase('ru');
+    choices.replaceChildren();
+    for (const user of users || []) {
+      if (!user.display_name.toLocaleLowerCase('ru').includes(term)) continue;
+      const label = document.createElement('label');
+      const check = document.createElement('input');
+      check.type = 'checkbox';
+      check.checked = selected.has(user.id);
+      check.onchange = () => {
+        if (check.checked) selected.add(user.id);
+        else selected.delete(user.id);
+        summary();
+      };
+      const name = document.createElement('span');
+      name.textContent = user.display_name;
+      label.append(check, name);
+      choices.append(label);
+    }
+    status.textContent = choices.childElementCount ? '' : term ? 'Никого не нашли' : 'Других участников пока нет';
+    summary();
+  }
+  async function load() {
+    if (users || loading) return;
+    loading = true;
+    search.disabled = true;
+    status.textContent = 'Загружаем список…';
+    try {
+      const res = await fetch('/api/v1/users');
+      if (res.status === 401) return promptLogin('Войдите снова.');
+      if (!res.ok) throw new Error();
+      users = (await res.json()).filter(u => u.id !== userID)
+        .sort((a,b) => a.display_name.localeCompare(b.display_name, 'ru'));
+      if (search.oninput !== draw) return;
+      search.disabled = false;
+      draw();
+    } catch {
+      if (search.oninput === draw) status.textContent = 'Не удалось загрузить список. Закройте и откройте его снова.';
+    } finally {
+      loading = false;
+    }
+  }
+  search.oninput = draw;
+  search.onkeydown = e => { if (e.key === 'Enter') e.preventDefault(); };
+  picker.ontoggle = () => { if (picker.open) load(); };
+  policy.onchange = () => {
+    picker.hidden = policy.value !== 'selected';
+    $('#policyHint').textContent = {
+      owner:'Добавлять файлы можете только вы.',
+      members:'Добавлять фото и видео смогут все, кто видит папку.',
+      selected:'Выбранные смогут смотреть и добавлять файлы. При удалении из списка просмотр сохранится. Если список пуст, загружать можете только вы.'
+    }[policy.value];
+    if (!picker.hidden) load();
+  };
+  summary();
+  policy.onchange();
+  return selected;
+}
+
 function editResource(item,isFolder) {
   const name = edit.elements.title;
   const visibility = edit.elements.visibility;
   const ids = edit.elements.ids;
+  const policy = edit.elements.upload_policy;
   $('#editorTitle').textContent = !item ? 'Новая папка' : isFolder ? 'Настройки папки' : 'Доступ к файлу';
   $('#nameField').hidden = name.disabled = !isFolder;
   name.value = item?.name || '';
+  $('#policyField').hidden = policy.disabled = !isFolder;
+  policy.value = item?.upload_policy || 'owner';
+  const selected = uploaderPicker(item?.upload_user_ids || []);
   visibility.value = item?.visibility || 'all';
-  const initial = (item?.allowed_user_ids || []).join(', ');
+  const nested = isFolder ? (item ? item.parent_id : current) : item.folder_id;
+  visibility.options[0].textContent = !nested ? 'Всем в семье' :
+    isFolder ? 'Всем, кто видит родительскую папку' : 'Всем, кто видит папку';
+  let initial = (item?.allowed_user_ids || []).join(', ');
   ids.value = initial;
-  $('#hint').textContent = !isFolder && item.folder_id ?
-    'Если оставить поле пустым, доступ получат участники из списка родительской папки.' :
+  $('#hint').textContent = isFolder ?
+    'Укажите, кто может смотреть файлы. Выбранные для загрузки получат доступ автоматически. Свой ID можно узнать по нажатию на аватар.' :
+    item.folder_id ? 'Доступ к папке обязателен. Пустое поле даёт доступ участникам из списка папки.' :
     'Оставьте поле пустым для доступа только владельцу. Свой ID можно узнать по нажатию на аватар.';
   visibility.onchange();
   $('#remove').hidden = !item || !isFolder;
@@ -428,23 +628,49 @@ function editResource(item,isFolder) {
   edit.onsubmit = async e => {
     e.preventDefault();
     $('#saveEdit').disabled = true;
+    $('#editError').textContent = '';
+    let changed = false;
+    const nextPolicy = policy.value;
+    const uploadIDs = nextPolicy === 'selected' ? [...selected].sort() : [];
+    const upload = {upload_policy:nextPolicy, upload_user_ids:uploadIDs};
     const sharing = {visibility:visibility.value, allowed_user_ids:ids.value.split(/[,\s]+/).filter(Boolean)};
     try {
       if (!item) {
-        await change(folderURL,'POST',{name:name.value, parent_id:current, ...sharing});
+        await change(folderURL,'POST',{name:name.value, parent_id:current, ...upload, ...sharing});
         query.value = '';
       } else {
         const url = resourceURL(item,isFolder);
-        if (item.visibility !== visibility.value || initial !== ids.value) {
-          await change(url + '/visibility','PATCH',sharing);
+        const changePolicy = isFolder && (item.upload_policy !== nextPolicy ||
+          JSON.stringify(item.upload_user_ids || []) !== JSON.stringify(uploadIDs));
+        const savePolicy = async (settings = upload) => {
+          await change(url + '/upload-policy','PATCH',settings);
+          Object.assign(item, settings);
+          changed = true;
+        };
+        // Сначала ограничиваем загрузку, расширяем её только после обновления доступа.
+        const changeAccess = item.visibility !== sharing.visibility || initial !== ids.value;
+        if (changeAccess && item.upload_policy === 'selected' && nextPolicy === 'members' && sharing.visibility === 'restricted') {
+          // Старый список загрузки иначе автоматически получит просмотр при изменении доступа.
+          await savePolicy({upload_policy:'owner', upload_user_ids:[]});
         }
+        if (changePolicy && nextPolicy !== 'members') await savePolicy();
+        if (changeAccess) {
+          const submittedIDs = ids.value;
+          await change(url + '/visibility','PATCH',sharing);
+          initial = submittedIDs;
+          item.visibility = sharing.visibility;
+          item.allowed_user_ids = sharing.visibility === 'all' ? [] : sharing.allowed_user_ids;
+          changed = true;
+        }
+        if (changePolicy && nextPolicy === 'members') await savePolicy();
         if (isFolder && name.value !== item.name) await change(url,'PATCH',{name:name.value});
       }
       await refresh();
       editor.close();
       message('');
     } catch (err) {
-      $('#editError').textContent = err.message;
+      if (changed) render();
+      $('#editError').textContent = (changed ? 'Часть настроек уже сохранена. ' : '') + err.message;
     } finally {
       $('#saveEdit').disabled = false;
     }

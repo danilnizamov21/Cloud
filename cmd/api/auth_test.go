@@ -193,7 +193,9 @@ func TestAuthAPI(t *testing.T) {
 
 type failingRepo struct{ db.Repository }
 
-func (f failingRepo) CreateMediaItem(_ context.Context, _ db.MediaItem) error { return sql.ErrConnDone }
+func (f failingRepo) CreateUpload(_ context.Context, _ db.MediaItem, _ string) error {
+	return sql.ErrConnDone
+}
 
 func TestUploadRollbackAfterLogin(t *testing.T) {
 	dir := t.TempDir()

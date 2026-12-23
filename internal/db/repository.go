@@ -15,7 +15,10 @@ type Repository interface {
 	TrashMedia(ctx context.Context, id, actor string) error
 	TrashFolder(ctx context.Context, id, actor string) error
 	GetUser(context.Context, string) (User, error)
-	CheckDestination(ctx context.Context, folderID, actor string) error
+	CheckUpload(ctx context.Context, folderID, actor, detectedType string) error
+	SetUploadPolicy(ctx context.Context, folderID, actor, policy string, userIDs []string) error
+	ListFolderMedia(ctx context.Context, folderID, actor string, limit, offset int) ([]FolderMedia, error)
+	CreateUpload(ctx context.Context, item MediaItem, detectedType string) error
 	CreateFolder(context.Context, Folder) error
 	GetFolder(context.Context, string) (Folder, error)
 	SetFolderPermissions(ctx context.Context, folderID, actor string, userIDs []string) error
@@ -58,32 +61,46 @@ func parseOptionalTime(s *string) (*time.Time, error) {
 }
 
 func (r *repository) CreateFolder(ctx context.Context, f Folder) error {
+	if f.UploadPolicy == "" {
+		f.UploadPolicy = UploadOwner
+	}
+	if !ValidUploadPolicy(f.UploadPolicy) {
+		return ErrInvalidUploadPolicy
+	}
 	if f.Visibility == "" {
 		f.Visibility = VisibilityAll
 	}
 	return withTx(ctx, r.conn, func(tx *sql.Tx) error {
-		if err := checkDestination(ctx, tx, f.ParentID, f.OwnerID); err != nil {
+		if err := checkParent(ctx, tx, f.ParentID, f.OwnerID); err != nil {
 			return err
 		}
 		ids, err := NormalizeAccess(f.Visibility, f.AllowedUserIDs)
 		if err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO folders (id, owner_id, parent_id, name, visibility, created_at)
-			VALUES (?, ?, ?, ?, ?, ?)`, f.ID, f.OwnerID, f.ParentID, f.Name, f.Visibility, timestamp(f.CreatedAt))
+		_, err = tx.ExecContext(ctx, `INSERT INTO folders (id, owner_id, parent_id, name, visibility, upload_policy, created_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?)`, f.ID, f.OwnerID, f.ParentID, f.Name, f.Visibility, f.UploadPolicy, timestamp(f.CreatedAt))
 		if err != nil {
 			return err
 		}
-		return folderPermissions.add(ctx, tx, f.ID, ids)
+		if err := folderPermissions.add(ctx, tx, f.ID, ids); err != nil {
+			return err
+		}
+		return replaceUploaders(ctx, tx, f, f.UploadUserIDs)
 	})
 }
 
-const selectFolder = `SELECT id, owner_id, parent_id, name, visibility, created_at, deleted_at,
-		(SELECT json_group_array(user_id ORDER BY user_id) FROM folder_permissions WHERE folder_id=folders.id)
+const selectFolder = `SELECT id, owner_id, parent_id, name, visibility, upload_policy, created_at, deleted_at,
+		(SELECT json_group_array(user_id ORDER BY user_id) FROM folder_permissions WHERE folder_id=folders.id),
+		(SELECT json_group_array(user_id ORDER BY user_id) FROM folder_uploaders WHERE folder_id=folders.id)
 		FROM folders`
 
 func (r *repository) GetFolder(ctx context.Context, id string) (Folder, error) {
-	return scanFolder(r.conn.QueryRowContext(ctx, selectFolder+" WHERE id=?", id))
+	return getFolder(ctx, r.conn, id)
+}
+
+func getFolder(ctx context.Context, q rowQuerier, id string) (Folder, error) {
+	return scanFolder(q.QueryRowContext(ctx, selectFolder+" WHERE id=?", id))
 }
 
 func (r *repository) ListFolders(ctx context.Context, trash bool) ([]Folder, error) {
@@ -107,8 +124,8 @@ func scanFolder(row interface{ Scan(...any) error }) (Folder, error) {
 	var f Folder
 	var deleted *string
 	var created string
-	var ids []byte
-	err := row.Scan(&f.ID, &f.OwnerID, &f.ParentID, &f.Name, &f.Visibility, &created, &deleted, &ids)
+	var ids, uploaders []byte
+	err := row.Scan(&f.ID, &f.OwnerID, &f.ParentID, &f.Name, &f.Visibility, &f.UploadPolicy, &created, &deleted, &ids, &uploaders)
 	if err != nil {
 		return Folder{}, err
 	}
@@ -118,17 +135,26 @@ func scanFolder(row interface{ Scan(...any) error }) (Folder, error) {
 	if f.DeletedAt, err = parseOptionalTime(deleted); err != nil {
 		return Folder{}, err
 	}
+	if err := json.Unmarshal(uploaders, &f.UploadUserIDs); err != nil {
+		return Folder{}, err
+	}
 	err = json.Unmarshal(ids, &f.AllowedUserIDs)
 	return f, err
 }
 
 func (r *repository) CreateMediaItem(ctx context.Context, m MediaItem) error {
+	return r.CreateUpload(ctx, m, m.MimeType)
+}
+
+func (r *repository) CreateUpload(ctx context.Context, m MediaItem, detectedType string) error {
 	if m.Visibility == "" {
 		m.Visibility = VisibilityAll
 	}
 	return withTx(ctx, r.conn, func(tx *sql.Tx) error {
-		if err := checkDestination(ctx, tx, m.FolderID, m.OwnerID); err != nil {
-			return err
+		if m.FolderID != nil {
+			if err := checkUpload(ctx, tx, *m.FolderID, m.OwnerID, detectedType); err != nil {
+				return err
+			}
 		}
 		ids, err := NormalizeAccess(m.Visibility, m.AllowedUserIDs)
 		if err != nil {

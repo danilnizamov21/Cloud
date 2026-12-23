@@ -43,6 +43,7 @@ func registerAuth(public, protected *http.ServeMux, repo db.Repository, cfg conf
 	protected.HandleFunc("GET /api/v1/auth/me", func(w http.ResponseWriter, r *http.Request) {
 		reply(w, http.StatusOK, auth.CurrentUser(r.Context()))
 	})
+	protected.HandleFunc("GET /api/v1/users", a.directory)
 	admin := auth.RequireRole(db.RoleAdmin)
 	protected.Handle("GET /api/v1/admin/users", admin(http.HandlerFunc(a.users)))
 	protected.Handle("POST /api/v1/admin/users", admin(http.HandlerFunc(a.createUser)))
@@ -175,6 +176,19 @@ func (a accounts) session(w http.ResponseWriter, r *http.Request, u db.User, sta
 		sessionCookie(w, r, token, 0)
 	}
 	reply(w, status, map[string]any{"access_token": token, "user": u})
+}
+
+func (a accounts) directory(w http.ResponseWriter, r *http.Request) {
+	users, err := a.repo.ListUsers(r.Context())
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	out := make([]db.Author, len(users))
+	for i, u := range users {
+		out[i] = db.Author{ID: u.ID, DisplayName: u.DisplayName}
+	}
+	reply(w, http.StatusOK, out)
 }
 
 func (a accounts) users(w http.ResponseWriter, r *http.Request) {

@@ -6,6 +6,10 @@ const (
 	RoleAdmin = "admin"
 	RoleUser  = "user"
 
+	UploadOwner    = "owner"
+	UploadMembers  = "members"
+	UploadSelected = "selected"
+
 	VisibilityAll        = "all"
 	VisibilityRestricted = "restricted"
 )
@@ -20,6 +24,8 @@ type User struct {
 }
 
 type Folder struct {
+	UploadUserIDs  []string   `json:"upload_user_ids"`
+	UploadPolicy   string     `json:"upload_policy"`
 	DeletedAt      *time.Time `json:"deleted_at,omitempty"`
 	ID             string     `json:"id"`
 	OwnerID        string     `json:"owner_id"`

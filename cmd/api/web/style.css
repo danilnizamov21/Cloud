@@ -75,6 +75,13 @@ h3 { font-size: 20px; letter-spacing: -.45px; margin: 10px 0 4px }
 .thumb.video::after { content: '▶'; z-index: 1; background: #282542a8; font-size: 18px; padding: 8px 13px 8px 16px; border-radius: 50%; color: white }
 #gallery strong,#filename { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 600 }
 #gallery small,#details { color: var(--muted); font-weight: 400 }
+#gallery small { min-width:0 }
+#details { overflow-wrap:anywhere }
+.author { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:#5545c4; font-weight:600 }
+#gallery.list .author { max-width:24ch }
+#pagination { display:grid; justify-items:center; gap:12px; margin-top:24px }
+#pageStatus { color:#a43844 }
+#pageStatus:empty { display:none }
 #gallery.list { grid-template-columns: 100%; gap: 8px }
 #gallery.list button { grid-template-columns: 66px 1fr auto; align-items: center; gap: 16px; padding-right: 20px }
 .list .thumb { margin: 0 }
@@ -160,17 +167,24 @@ a { color: var(--accent); text-decoration: none }
 .folderBar { flex-wrap: wrap; margin-top: 18px; font-size: 14px }
 #place { margin-right: auto }
 #place:empty { display:none }
-#createFolder,#up,.back,#trash,#adminLink,.actions button {
+#createFolder,#manageFolder,#more,#up,.back,#trash,#adminLink,#reloadLibrary,.actions button {
   color: #5545c4; padding: 8px 13px; background: #edeaff; border-radius: 10px
 }
 #trash { margin-left: auto }
-#trash,#adminLink,.back { color: #555b75; background: white; border: 1px solid var(--line) }
+#trash,#adminLink,#reloadLibrary,.back { color: #555b75; background: white; border: 1px solid var(--line) }
+#reloadLibrary { padding:9px }
+#more { padding:11px 26px; font-weight:600 }
+#more:hover { background:#e1dcff }
 .folderBar :is(button,a):hover,.actions button:hover,.back:hover { color: var(--accent); background: #e6e2ff }
 #folders { display: grid; grid-template-columns: repeat(auto-fill,minmax(225px,1fr)); gap: 12px }
 #folders:not(:empty) { margin-top: 18px }
 #folders>div { min-width: 0; padding: 7px 12px; background: white; border: 1px solid var(--line); border-radius: 13px }
-#folders button:first-child { flex:1; display: block; overflow:hidden; text-overflow: ellipsis; white-space: nowrap; text-align:left; padding: 10px 0; font-weight:600 }
-#folders button:first-child::before { content:''; display:inline-block; width: 23px; height:18px; margin-right:11px; vertical-align:-3px; background:#9385f8; border-radius:3px; clip-path:polygon(0 0,39% 0,53% 16%,100% 16%,100% 100%,0 100%) }
+#folders button:first-child { flex:1; display:grid; grid-template-columns:25px minmax(0,1fr); gap:1px 11px; min-width:0; text-align:left; padding:7px 0; font-weight:600; min-height:46px }
+#folders button:first-child::before { content:''; grid-row:1 / span 2; width:25px; height:20px; background:#9385f8; border-radius:3px; clip-path:polygon(0 0,39% 0,53% 16%,100% 16%,100% 100%,0 100%) }
+#folders button:first-child span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+#folders button:first-child span:only-child { grid-row:span 2 }
+#folders small { display:flex; align-items:center; gap:5px; color:#594bc1; font-size:12px; font-weight:500 }
+#folders small svg { width:15px; height:15px }
 #folders button+button { color: var(--accent); padding: 8px 6px; font-size:14px }
 .actions { justify-content:flex-end; flex-wrap:wrap }
 #mediaActions { margin-top:12px }
@@ -181,6 +195,9 @@ a { color: var(--accent); text-decoration: none }
 .fields :is(input,select,textarea) { font:inherit; width:100%; min-width:0; padding:11px; border:1px solid #d6daea; border-radius:10px; color:inherit; text-align:left }
 .fields select { appearance:auto }
 .fields small { font-size:13px; color:var(--muted) }
+#policyField { padding:13px; border-radius:13px; background:#f3f1ff }
+#policyField select { background:white }
+#policyHint { color:#575479; font-weight:400 }
 .warning { color:#a43844 }
 .warning:empty { display:none }
 .primary,.actions .primary { color:white; background:var(--accent); padding:11px 17px; font-weight:600 }
@@ -202,6 +219,16 @@ summary { cursor:pointer }
   .folderBar { gap:5px; font-size:13px }
   .folderBar :is(button,a),.back { padding:7px 9px; font-size:13px }
   .panel { padding:18px }
-  #place:not(:empty) { flex:1 1 60% }
+  #place:not(:empty) { flex:1 1 90px }
   .actions button { font-size:13px; padding:8px }
 }
+
+#policyField { display:grid; gap:8px; min-width:0; font-size:14px }
+#uploaderPicker { min-width:0; border:1px solid #d6daea; border-radius:10px; background:white }
+#selection { padding:10px 12px; overflow-wrap:anywhere; color:#5545c4; font-weight:500 }
+#userSearch { width:calc(100% - 20px); margin:0 10px 6px; padding:8px 10px; background:#f9fafe }
+#userChoices { max-height:160px; overflow:auto; padding:0 6px 6px }
+#userChoices label { display:flex; align-items:center; gap:10px; cursor:pointer; padding:9px; border-radius:8px; overflow-wrap:anywhere }
+#userChoices label:hover { background:#f3f1ff }
+#userChoices input { width:17px; height:17px; flex:none; margin:0; accent-color:var(--accent) }
+#userStatus:not(:empty) { display:block; padding:0 12px 12px }

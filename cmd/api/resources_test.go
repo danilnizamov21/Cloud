@@ -157,7 +157,7 @@ func TestFolderVisibilityAndTrash(t *testing.T) {
 	if err != nil || got.Name != "Photos" || strings.Join(got.AllowedUserIDs, ",") != "u-3" {
 		t.Fatalf("folder: %+v %v", got, err)
 	}
-	a.call("u-1", "POST", "folders", `{"name":"Other","parent_id":"`+parent.ID+`"}`, 403)
+	a.call("u-1", "POST", "folders", `{"name":"Other","parent_id":"`+parent.ID+`"}`, 404)
 	a.upload("u-3", parent.ID, 403)
 	a.upload("u-2", "missing", 404)
 	if entries, err := os.ReadDir(a.dir); err != nil || len(entries) > 0 {
@@ -169,9 +169,13 @@ func TestFolderVisibilityAndTrash(t *testing.T) {
 	a.call("u-3", "GET", path, "", 200)
 	a.call("u-2", "PATCH", path+"/visibility", `{"visibility":"restricted","allowed_user_ids":[" u-1 ","u-1"," "]}`, 204)
 	a.call("u-3", "GET", path, "", 404)
-	a.call("u-1", "GET", path, "", 200)
+	a.call("u-1", "GET", path, "", 404)
 	a.call("u-2", "PATCH", path+"/visibility", `{"visibility":"restricted","allowed_user_ids":["u-3","missing"]}`, 400)
-	a.call("u-1", "GET", path, "", 200)
+	item, err := a.repo.GetMediaItem(ctx, id)
+	if err != nil || strings.Join(item.AllowedUserIDs, ",") != "u-1" {
+		t.Fatalf("permissions changed on failed update: %+v %v", item, err)
+	}
+	a.call("u-1", "GET", path, "", 404)
 	a.call("u-2", "PATCH", path+"/visibility", `{"visibility":"restricted","allowed_user_ids":[]}`, 204)
 	a.call("u-3", "GET", path, "", 200)
 	a.call("u-1", "GET", path, "", 404)
@@ -184,7 +188,7 @@ func TestFolderVisibilityAndTrash(t *testing.T) {
 	independent := a.upload("u-2", child.ID, 201)
 	a.call("u-2", "DELETE", "media/"+independent, "", 204)
 	a.call("u-2", "DELETE", f, "", 204)
-	a.call("u-1", "POST", f+"/restore", "", 403)
+	a.call("u-1", "POST", f+"/restore", "", 404)
 	a.call("u-2", "POST", "media/"+nested+"/restore", "", 409)
 	a.upload("u-2", child.ID, 409)
 	for _, uid := range []string{"u-1", "u-2", "u-3"} {

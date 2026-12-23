@@ -6,12 +6,26 @@ import (
 	"time"
 )
 
-func (s state) nextDeletion(ctx context.Context, tx *sql.Tx, actor string, restore bool) (*string, error) {
+func (s state) nextDeletion(ctx context.Context, tx *sql.Tx, restore bool) (*string, error) {
 	if (s.deleted != nil) != restore {
 		return nil, ErrTrashState
 	}
 	if restore {
-		return nil, checkDestination(ctx, tx, s.parent, actor)
+		// Восстановление своего файла не является новой загрузкой.
+		// Вся ветка должна быть активна, даже если доступ к ней уже отозван.
+		if s.parent == nil {
+			return nil, nil
+		}
+		f, err := getFolder(ctx, tx, *s.parent)
+		if err != nil {
+			return nil, err
+		}
+		return nil, walkFolderPath(ctx, f, folderLoader(tx), func(parent Folder) error {
+			if parent.DeletedAt != nil {
+				return ErrTrashState
+			}
+			return nil
+		})
 	}
 	now := timestamp(time.Now())
 	return &now, nil
@@ -31,7 +45,7 @@ func (r *repository) changeMediaTrash(ctx context.Context, id, actor string, res
 		if err != nil {
 			return err
 		}
-		deleted, err := s.nextDeletion(ctx, tx, actor, restore)
+		deleted, err := s.nextDeletion(ctx, tx, restore)
 		if err != nil {
 			return err
 		}
@@ -61,20 +75,24 @@ func (r *repository) changeFolderTrash(ctx context.Context, id, actor string, re
 		if err != nil {
 			return err
 		}
-		deleted, err := s.nextDeletion(ctx, tx, actor, restore)
+		deleted, err := s.nextDeletion(ctx, tx, restore)
 		if err != nil {
 			return err
 		}
-		var foreign bool
-		err = tx.QueryRowContext(ctx, folderTree+`SELECT EXISTS(
-			SELECT 1 FROM folders WHERE id IN tree AND owner_id<>?3
-			UNION ALL SELECT 1 FROM media_items WHERE folder_id IN tree AND deleted_at IS ?2 AND owner_id<>?3
-		)`, id, s.deleted, actor).Scan(&foreign)
-		if err != nil {
-			return err
-		}
-		if foreign {
-			return ErrNotOwner
+		if !restore {
+			var foreignContent bool
+			err = tx.QueryRowContext(ctx, `WITH RECURSIVE subtree(id) AS (
+				SELECT ?1 UNION SELECT f.id FROM folders f JOIN subtree t ON f.parent_id=t.id
+			) SELECT EXISTS(SELECT 1 FROM folders
+				WHERE id IN subtree AND deleted_at IS NULL AND owner_id<>?2)
+				OR EXISTS(SELECT 1 FROM media_items
+				WHERE folder_id IN subtree AND deleted_at IS NULL AND owner_id<>?2)`, id, actor).Scan(&foreignContent)
+			if err != nil {
+				return err
+			}
+			if foreignContent {
+				return ErrForeignContent
+			}
 		}
 		if _, err := tx.ExecContext(ctx, folderTree+`UPDATE media_items SET deleted_at=?3
 			WHERE folder_id IN tree AND deleted_at IS ?2 AND owner_id=?4`, id, s.deleted, deleted, actor); err != nil {

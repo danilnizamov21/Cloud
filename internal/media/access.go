@@ -2,7 +2,8 @@ package media
 
 import (
 	"context"
-	"slices"
+	"database/sql"
+	"errors"
 
 	"cloud/internal/db"
 )
@@ -38,48 +39,28 @@ func (p *Policy) CanViewFolder(ctx context.Context, f db.Folder, trash bool) (bo
 	if p.user == "" || (f.DeletedAt != nil) != trash {
 		return false, nil
 	}
-	if p.user == f.OwnerID || trash {
+	if trash {
 		return p.user == f.OwnerID, nil
 	}
-	seen := map[string]bool{}
-	for {
-		if seen[f.ID] || f.DeletedAt != nil {
-			return false, nil
-		}
-		seen[f.ID] = true
-		if p.user != f.OwnerID && f.Visibility != db.VisibilityAll && !slices.Contains(f.AllowedUserIDs, p.user) {
-			return false, nil
-		}
-		if f.ParentID == nil {
-			return true, nil
-		}
-		parent, err := p.folder(ctx, *f.ParentID)
-		if err != nil {
-			return false, err
-		}
-		f = parent
+	err := db.CheckFolderPath(ctx, f, p.user, p.folder)
+	if errors.Is(err, sql.ErrNoRows) || errors.Is(err, db.ErrTrashState) {
+		return false, nil
 	}
+	return err == nil, err
 }
 
 func (p *Policy) CanViewMedia(ctx context.Context, m db.MediaItem, trash bool) (bool, error) {
 	if p.user == "" || (m.DeletedAt != nil) != trash {
 		return false, nil
 	}
-	if p.user == m.OwnerID || trash {
-		return p.user == m.OwnerID, nil
-	}
-	if m.Visibility == db.VisibilityRestricted && len(m.AllowedUserIDs) > 0 {
-		return slices.Contains(m.AllowedUserIDs, p.user), nil
-	}
-	if m.FolderID == nil {
-		return m.Visibility == db.VisibilityAll, nil
+	if p.user == m.OwnerID || m.FolderID == nil || trash {
+		return m.AllowsViewer(p.user, nil), nil
 	}
 	f, err := p.folder(ctx, *m.FolderID)
 	if err != nil {
 		return false, err
 	}
-	// Пустой список restricted наследует только явные разрешения ближайшей папки.
-	if m.Visibility == db.VisibilityRestricted && !slices.Contains(f.AllowedUserIDs, p.user) {
+	if !m.AllowsViewer(p.user, &f) {
 		return false, nil
 	}
 	return p.CanViewFolder(ctx, f, false)

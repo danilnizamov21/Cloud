@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"cloud/migrations"
 )
 
 func testDB(t *testing.T) *sql.DB {
@@ -43,7 +45,7 @@ func TestMigrationsAndConnections(t *testing.T) {
 	if err := Migrate(ctx, conn); err != nil {
 		t.Fatal(err)
 	}
-	checkCount(t, conn, "SELECT count(*) FROM schema_migrations", 3)
+	checkCount(t, conn, "SELECT count(*) FROM schema_migrations", 5)
 	checkCount(t, conn, "SELECT count(*) FROM users", 0)
 	checkCount(t, conn, `SELECT count(*) FROM sqlite_schema WHERE type='index' AND name IN (
 		'idx_folders_owner','idx_folders_parent','idx_media_owner','idx_media_folder',
@@ -116,7 +118,7 @@ func TestMediaAndPermissions(t *testing.T) {
 	}
 	repo := NewRepository(conn)
 	now := time.Now().UTC()
-	folder := Folder{ID: "folder", OwnerID: "u-1", Name: "Family", CreatedAt: now,
+	folder := Folder{UploadUserIDs: []string{}, UploadPolicy: UploadOwner, ID: "folder", OwnerID: "u-1", Name: "Family", CreatedAt: now,
 		Visibility: VisibilityRestricted, AllowedUserIDs: []string{"u-2"}}
 	if err := repo.CreateFolder(ctx, folder); err != nil {
 		t.Fatal(err)
@@ -186,13 +188,17 @@ func TestCascades(t *testing.T) {
 	if _, err := conn.ExecContext(ctx, "UPDATE folders SET owner_id='u-2' WHERE id='child'"); err != nil {
 		t.Fatal(err)
 	}
+	if err := repo.TrashFolder(ctx, parent.ID, parent.OwnerID); !errors.Is(err, ErrForeignContent) {
+		t.Fatalf("foreign subfolder without files: %v", err)
+	}
+	checkCount(t, conn, "SELECT count(*) FROM folders WHERE deleted_at IS NOT NULL", 0)
 	item := MediaItem{ID: "m", OwnerID: "u-2", FolderID: &child.ID, StorageKey: "key",
 		OriginalName: "image.jpg", MimeType: "image/jpeg", MediaType: "image", SizeBytes: 42,
 		Visibility: VisibilityRestricted, AllowedUserIDs: []string{"u-1", "u-3"}, CreatedAt: parent.CreatedAt}
 	if err := repo.CreateMediaItem(ctx, item); err != nil {
 		t.Fatal(err)
 	}
-	if err := repo.TrashFolder(ctx, parent.ID, parent.OwnerID); !errors.Is(err, ErrNotOwner) {
+	if err := repo.TrashFolder(ctx, parent.ID, parent.OwnerID); !errors.Is(err, ErrForeignContent) {
 		t.Fatalf("mixed ownership: %v", err)
 	}
 	checkCount(t, conn, "SELECT count(*) FROM folders WHERE deleted_at IS NOT NULL", 0)
@@ -239,4 +245,116 @@ func TestConcurrentFirstRegistration(t *testing.T) {
 			t.Fatalf("admins=%d users=%d", admins, users)
 		}
 	})
+}
+
+func TestFolderPolicyMigration(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "legacy.db")
+	conn, err := sql.Open("sqlite3", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(ctx, `CREATE TABLE schema_migrations(version TEXT PRIMARY KEY,applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)`); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"001_init.sql", "002_user_roles.sql", "003_folder_trash.sql"} {
+		src, err := migrations.Files.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := conn.ExecContext(ctx, string(src)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := conn.ExecContext(ctx, "INSERT INTO schema_migrations(version) VALUES(?)", name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := SeedDevUsers(ctx, conn); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.ExecContext(ctx, `INSERT INTO folders(id,owner_id,name,created_at) VALUES('legacy','u-1','Original',?)`, timestamp(time.Now())); err != nil {
+		t.Fatal(err)
+	}
+	script, err := migrations.Files.ReadFile("004_folder_upload_policy.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.ExecContext(ctx, string(script)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.ExecContext(ctx, `PRAGMA foreign_keys=ON;
+		INSERT INTO schema_migrations(version) VALUES('004_folder_upload_policy.sql');
+		INSERT INTO folders(id,owner_id,parent_id,name,visibility,upload_policy,created_at)
+			SELECT 'shared',owner_id,id,'Family','restricted','members',created_at FROM folders WHERE id='legacy';
+		INSERT INTO folder_permissions SELECT id,'u-2',created_at FROM folders WHERE id='shared';
+		INSERT INTO media_items(id,owner_id,folder_id,storage_key,original_name,mime_type,media_type,size_bytes,created_at)
+			SELECT 'existing','u-2',id,'existing','file.png','image/png','image',100,created_at FROM folders WHERE id='shared';`); err != nil {
+		t.Fatal(err)
+	}
+	if err := Migrate(ctx, conn); err != nil {
+		t.Fatal(err)
+	}
+	repo := NewRepository(conn)
+	if err := repo.CheckUpload(ctx, "shared", "u-2", "image/png"); err != nil {
+		t.Fatal(err)
+	}
+	checkCount(t, conn, "SELECT count(*) FROM folders WHERE id='shared' AND upload_policy='members' AND parent_id='legacy'", 1)
+	checkCount(t, conn, "SELECT count(*) FROM media_items WHERE folder_id='shared'", 1)
+	checkCount(t, conn, "SELECT count(*) FROM pragma_foreign_key_check", 0)
+	f, err := repo.GetFolder(ctx, "legacy")
+	if err != nil || f.UploadPolicy != UploadOwner || f.Name != "Original" {
+		t.Fatalf("migration: %+v %v", f, err)
+	}
+	if err := repo.CheckUpload(ctx, f.ID, "u-2", "image/png"); !errors.Is(err, ErrNotOwner) {
+		t.Fatalf("legacy folder: %v", err)
+	}
+	if _, err := conn.ExecContext(ctx, "UPDATE folders SET upload_policy='anyone'"); err == nil {
+		t.Fatal("invalid policy accepted")
+	}
+}
+
+func TestUploadRechecksPermissions(t *testing.T) {
+	conn := testDB(t)
+	ctx := t.Context()
+	if err := SeedDevUsers(ctx, conn); err != nil {
+		t.Fatal(err)
+	}
+	repo := NewRepository(conn)
+	root := Folder{ID: "root", Name: "Root", OwnerID: "u-1", CreatedAt: time.Now().UTC()}
+	child := Folder{ID: "child", ParentID: &root.ID, Name: "Pics", OwnerID: "u-1", UploadPolicy: UploadMembers, CreatedAt: root.CreatedAt}
+	for _, f := range []Folder{root, child} {
+		if err := repo.CreateFolder(ctx, f); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m := MediaItem{ID: "photo", OwnerID: "u-2", FolderID: &child.ID, StorageKey: "key", OriginalName: "a.png", MediaType: "image", MimeType: "image/png", SizeBytes: 12, CreatedAt: root.CreatedAt}
+	if err := repo.CheckUpload(ctx, child.ID, m.OwnerID, m.MimeType); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.SetUploadPolicy(ctx, child.ID, child.OwnerID, UploadOwner, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.CreateUpload(ctx, m, m.MimeType); !errors.Is(err, ErrNotOwner) {
+		t.Fatalf("revoked permission: %v", err)
+	}
+	if err := repo.SetUploadPolicy(ctx, child.ID, child.OwnerID, UploadMembers, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.CreateUpload(ctx, m, "application/octet-stream"); !errors.Is(err, ErrUnsupportedMedia) {
+		t.Fatalf("spoofed type: %v", err)
+	}
+	if _, err := conn.ExecContext(ctx, "UPDATE folders SET deleted_at=? WHERE id=?", timestamp(time.Now()), root.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.CheckUpload(ctx, child.ID, m.OwnerID, m.MimeType); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("trashed ancestor: %v", err)
+	}
+	if err := repo.CreateUpload(ctx, m, m.MimeType); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("trashed ancestor: %v", err)
+	}
+	if err := repo.CheckUpload(ctx, child.ID, child.OwnerID, m.MimeType); !errors.Is(err, ErrTrashState) {
+		t.Fatalf("owner and trashed ancestor: %v", err)
+	}
+	checkCount(t, conn, "SELECT count(*) FROM media_items", 0)
 }

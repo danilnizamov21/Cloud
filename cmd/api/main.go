@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"log"
+	"math"
 	"net"
 	"net/http"
 	"os"
@@ -19,7 +20,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
-const defaultMaxUploadBytes = 100 << 20
+const defaultMaxUploadBytes = 2 << 30
 
 type config struct {
 	port               string
@@ -41,7 +42,7 @@ func loadConfig() (config, error) {
 	limit := int64(defaultMaxUploadBytes)
 	if raw := os.Getenv("MAX_UPLOAD_BYTES"); raw != "" {
 		n, err := strconv.ParseInt(raw, 10, 64)
-		if err != nil || n <= 0 {
+		if err != nil || n <= 0 || n > math.MaxInt64-multipartOverhead {
 			return config{}, errors.New("MAX_UPLOAD_BYTES must be a positive integer")
 		}
 		limit = n

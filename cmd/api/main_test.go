@@ -20,7 +20,7 @@ func TestLoadConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.port != "8080" || cfg.databaseURL != "postgres://localhost/cloud" || cfg.maxUploadBytes != 100<<20 {
+	if cfg.port != "8080" || cfg.databaseURL != "postgres://localhost/cloud" || cfg.maxUploadBytes != 2<<30 {
 		t.Fatal("expected default port, upload limit and DATABASE_URL from environment")
 	}
 	if cfg.sqlitePath != "./data/family-cloud.db" || cfg.seedDevUsers {

@@ -3,12 +3,14 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 	"uuid"
 
 	"cloud/internal/db"
@@ -121,7 +123,7 @@ func TestUploadRejected(t *testing.T) {
 	handler := newHandler(store, uploadRepository(t), devConfig(t, 1024))
 	unknownOwner := uploadRequest(t, "file", "a.png", []byte("\x89PNG\r\n\x1a\n"))
 	unknownOwner.Header.Set("X-User-Id", "missing")
-	large := uploadRequest(t, "file", "a.mp4", make([]byte, 900))
+	large := uploadRequest(t, "file", "a.mp4", make([]byte, 1025))
 	unknownSize := uploadRequest(t, "file", "a.mp4", make([]byte, 2048))
 	unknownSize.ContentLength = -1
 	for _, tc := range []struct {
@@ -134,7 +136,7 @@ func TestUploadRejected(t *testing.T) {
 		{"empty file", uploadRequest(t, "file", "a.png", nil), http.StatusBadRequest},
 		{"unsupported type", uploadRequest(t, "file", "a.txt", []byte("hello")), http.StatusUnsupportedMediaType},
 		{"unknown user", unknownOwner, http.StatusUnauthorized},
-		{"too large including multipart headers", large, http.StatusRequestEntityTooLarge},
+		{"too large file", large, http.StatusRequestEntityTooLarge},
 		{"too large without length", unknownSize, http.StatusRequestEntityTooLarge},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -151,5 +153,106 @@ func TestUploadRejected(t *testing.T) {
 	entries, err := os.ReadDir(dir)
 	if err != nil || len(entries) != 0 {
 		t.Fatalf("expected empty storage, got %v, err = %v", entries, err)
+	}
+}
+
+func TestStreamLimitAndRollback(t *testing.T) {
+	const limit = 8192
+	dir := t.TempDir()
+	store, err := storage.NewLocal(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo := uploadRepository(t)
+	h := newHandler(store, repo, devConfig(t, limit))
+	data := make([]byte, limit+1)
+	copy(data, "\x89PNG\r\n\x1a\n")
+	truncated := uploadRequest(t, "file", "cut.png", data[:limit])
+	payload, err := io.ReadAll(truncated.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	truncated.Body = io.NopCloser(bytes.NewReader(payload[:len(payload)-20]))
+	truncated.ContentLength = -1
+	chunked := uploadRequest(t, "file", "file.png", data)
+	chunked.ContentLength = -1
+	for _, tc := range []struct {
+		req    *http.Request
+		status int
+	}{
+		{uploadRequest(t, "file", "file.png", data), 413},
+		{chunked, 413},
+		{truncated, 400},
+		{folderUpload(t, "unknown", "file.png", data[:limit], true), 404},
+		{uploadRequest(t, "file", "file.png", data[:limit]), 201},
+	} {
+		tc.req.Header.Set("X-User-Id", "u-2")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, tc.req)
+		if rec.Code != tc.status {
+			t.Fatalf("got %d, want %d: %s", rec.Code, tc.status, rec.Body)
+		}
+		want := 0
+		if tc.status == 201 {
+			want = 1
+		}
+		entries, err := os.ReadDir(dir)
+		if err != nil || len(entries) != want {
+			t.Fatalf("unexpected files: %v %v", entries, err)
+		}
+		media, err := repo.ListMedia(t.Context(), false)
+		if err != nil || len(media) != want || (want == 1 && media[0].SizeBytes != limit) {
+			t.Fatalf("unexpected media: %+v %v", media, err)
+		}
+	}
+}
+
+type observingStore struct {
+	storage.Store
+	onSave func()
+}
+
+func (s observingStore) Save(id uuid.UUID, src io.Reader) error {
+	s.onSave()
+	return s.Store.Save(id, src)
+}
+
+func TestRevokeDuringStreamingUpload(t *testing.T) {
+	ctx := t.Context()
+	repo := uploadRepository(t)
+	f := db.Folder{ID: "trip", Name: "Trip", OwnerID: "u-2", UploadPolicy: db.UploadSelected, UploadUserIDs: []string{"u-3"}, CreatedAt: time.Now().UTC()}
+	if err := repo.CreateFolder(ctx, f); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	store, err := storage.NewLocal(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := make([]byte, 128<<10)
+	copy(data, mp4Data)
+	req := folderUpload(t, f.ID, "movie.mp4", data, false)
+	req.Header.Set("X-User-Id", "u-3")
+	remaining := &io.LimitedReader{R: req.Body, N: req.ContentLength}
+	req.Body = io.NopCloser(remaining)
+	req.ContentLength = -1
+	observed := observingStore{store, func() {
+		if remaining.N < int64(len(data)/2) {
+			t.Fatal("upload buffered before Store.Save")
+		}
+		if err := repo.SetUploadPolicy(ctx, f.ID, f.OwnerID, db.UploadSelected, nil); err != nil {
+			t.Fatal(err)
+		}
+	}}
+	rec := httptest.NewRecorder()
+	newHandler(observed, repo, devConfig(t, defaultMaxUploadBytes)).ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403, got %d", rec.Code)
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+		t.Fatalf("orphan: %v %v", entries, err)
+	}
+	if items, err := repo.ListMedia(ctx, false); err != nil || len(items) != 0 {
+		t.Fatalf("media: %v %v", items, err)
 	}
 }

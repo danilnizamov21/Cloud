@@ -19,6 +19,8 @@
     <symbol id="sort" viewBox="0 0 24 24"><path d="M6 4v16m-4-4 4 4 4-4M12 5h10m-10 5h7m-7 5h4"/></symbol>
     <symbol id="down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
     <symbol id="close" viewBox="0 0 24 24"><path d="m5 5 14 14M19 5 5 19"/></symbol>
+    <symbol id="people" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2 20v-1a6 6 0 0 1 6-6h2a6 6 0 0 1 6 6v1M16 5a3.5 3.5 0 0 1 0 6.5M18 14q4 1 4 6"/></symbol>
+    <symbol id="reload" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2 6M20 4v7h-7"/></symbol>
   </svg>
   <header><div class="wrap bar">
     <div class="brand">
@@ -49,7 +51,7 @@
       <h1>Загрузите фото и видео</h1>
       <p>Перетащите файлы сюда или выберите их на устройстве</p>
       <input id="files" type="file" accept="image/*,video/*,.heic,.heif,.mov" multiple hidden>
-      <button id="choose" disabled><svg><use href="#upload"/></svg>Выбрать файлы</button>
+      <button id="choose" disabled><svg><use href="#upload"/></svg><span>Выбрать файлы</span></button>
       <small id="limit"></small>
     </section>
     <div id="notice" role="status" hidden></div>
@@ -73,12 +75,18 @@
       </div>
       <div class="folderBar">
         <button id="up" hidden>← Назад</button><strong id="place"></strong>
+        <button id="manageFolder" hidden>Настройки папки</button>
         <button id="createFolder">+ Новая папка</button>
         <button id="trash">Корзина</button>
         <a id="adminLink" href="/admin" hidden>Участники</a>
+        <button id="reloadLibrary" title="Обновить медиатеку" aria-label="Обновить медиатеку"><svg><use href="#reload"/></svg></button>
       </div>
       <div id="folders"></div>
       <div id="gallery"></div>
+      <div id="pagination" hidden>
+        <span id="pageStatus" role="status"></span>
+        <button id="more">Показать ещё</button>
+      </div>
       <div id="empty" hidden>
         <svg viewBox="0 0 164 112" aria-hidden="true">
           <ellipse cx="80" cy="99" rx="59" ry="5" fill="#edecfa"/>
@@ -121,6 +129,21 @@
         <option value="restricted">Ограниченный</option>
       </select></label>
       <label id="idsField">ID участников<textarea name="ids" placeholder="Через запятую или с новой строки" rows="3"></textarea><small id="hint"></small></label>
+      <div id="policyField">
+        <label for="uploadPolicy">Кто может загружать</label>
+        <select id="uploadPolicy" name="upload_policy" aria-describedby="policyHint">
+          <option value="owner">Только я</option>
+          <option value="members">Все участники</option>
+          <option value="selected">Выбранные</option>
+        </select>
+        <details id="uploaderPicker" hidden>
+          <summary id="selection"></summary>
+          <input id="userSearch" type="search" placeholder="Поиск по имени" aria-label="Поиск по имени" autocomplete="off">
+          <div id="userChoices" role="group" aria-label="Участники с правом загрузки"></div>
+          <small id="userStatus" role="status"></small>
+        </details>
+        <small id="policyHint"></small>
+      </div>
       <p id="editError" class="warning" role="alert"></p>
       <div class="actions"><button type="button" id="remove"></button><button type="button" id="cancelEdit">Отмена</button><button type="submit" class="primary" id="saveEdit">Сохранить</button></div>
     </form>
