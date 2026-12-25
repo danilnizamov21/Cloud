@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"embed"
 	"errors"
+	"io"
 	"io/fs"
 	"log"
 	"mime"
@@ -35,6 +36,7 @@ func registerGallery(mux, protected *http.ServeMux, store storage.Store, repo db
 	g := gallery{store: store, repo: repo, limit: limit}
 	protected.HandleFunc("GET /api/v1/media", g.list)
 	protected.HandleFunc("GET /api/v1/media/{id}", g.file)
+	protected.HandleFunc("GET /api/v1/media/{id}/preview", g.preview)
 }
 
 type gallery struct {
@@ -103,6 +105,22 @@ func (g gallery) list(w http.ResponseWriter, r *http.Request) {
 }
 
 func (g gallery) file(w http.ResponseWriter, r *http.Request) {
+	g.serveMedia(w, r, false)
+}
+
+func (g gallery) preview(w http.ResponseWriter, r *http.Request) {
+	g.serveMedia(w, r, true)
+}
+
+func (g gallery) open(key string) (io.ReadSeekCloser, error) {
+	id, err := uuid.Parse(key)
+	if err != nil {
+		return nil, err
+	}
+	return g.store.Open(id)
+}
+
+func (g gallery) serveMedia(w http.ResponseWriter, r *http.Request, preview bool) {
 	w.Header().Set("Cache-Control", "private, no-store")
 	user := auth.CurrentUser(r.Context())
 	m, err := g.repo.GetMediaItem(r.Context(), r.PathValue("id"))
@@ -115,13 +133,13 @@ func (g gallery) file(w http.ResponseWriter, r *http.Request) {
 		galleryError(w, err)
 		return
 	}
-	if !ok {
+	if !ok || (preview && m.MediaType != "image") {
 		http.NotFound(w, r)
 		return
 	}
 	// Сохраняем бинарную выдачу для img, video, Range и скачивания.
 	w.Header().Add("Vary", "Accept")
-	if !r.URL.Query().Has("download") && r.Header.Get("Range") == "" {
+	if !preview && !r.URL.Query().Has("download") && r.Header.Get("Range") == "" {
 		for _, accept := range strings.Split(r.Header.Get("Accept"), ",") {
 			kind, params, _ := mime.ParseMediaType(accept)
 			if kind == "application/json" && params["q"] != "0" {
@@ -130,27 +148,34 @@ func (g gallery) file(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	key, err := uuid.Parse(m.StorageKey)
-	if err != nil {
-		galleryError(w, err)
-		return
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
+	w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
+	var file io.ReadSeekCloser
+	if preview && m.ThumbKey != nil {
+		file, err = g.open(*m.ThumbKey)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			log.Printf("preview %s: %v", m.ID, err)
+		}
 	}
-	file, err := g.store.Open(key)
-	if err != nil {
-		galleryError(w, err)
-		return
+	name := ""
+	// У миниатюры может быть свой формат. Для неё ServeContent определит MIME по байтам.
+	if err != nil || file == nil {
+		file, err = g.open(m.StorageKey)
+		if err != nil {
+			galleryError(w, err)
+			return
+		}
+		name = m.OriginalName
+		w.Header().Set("Content-Type", m.MimeType)
 	}
 	defer func() {
 		if err := file.Close(); err != nil {
 			log.Printf("close media: %v", err)
 		}
 	}()
-	w.Header().Set("Content-Type", m.MimeType)
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
-	w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
-	if r.URL.Query().Has("download") {
-		w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": m.OriginalName}))
+	if !preview && r.URL.Query().Has("download") {
+		w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": name}))
 	}
-	http.ServeContent(w, r, m.OriginalName, m.CreatedAt, file)
+	http.ServeContent(w, r, name, m.CreatedAt, file)
 }

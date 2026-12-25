@@ -15,13 +15,66 @@ import (
 
 func TestWebAssets(t *testing.T) {
 	handler := newHandler(nil, nil, config{})
-	for _, path := range []string{"/", "/app.js", "/style.css", "/landscape.svg"} {
+	for _, path := range []string{"/", "/app.js", "/style.css", "/landscape.svg", "/home.svg"} {
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
 		if rec.Code != http.StatusOK || rec.Body.Len() == 0 {
 			t.Errorf("%s: status %d, size %d", path, rec.Code, rec.Body.Len())
 		}
 	}
+}
+
+func TestMediaPreview(t *testing.T) {
+	repo := uploadRepository(t)
+	store, err := storage.NewLocal(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := newHandler(store, repo, devConfig(t, defaultMaxUploadBytes))
+	const original = "\xff\xd8\xfforiginal"
+	const preview = "\x89PNG\r\n\x1a\nthumb"
+	file, thumb := uuid.NewV4(), uuid.NewV4()
+	if err := store.Save(file, strings.NewReader(original)); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Save(thumb, strings.NewReader(preview)); err != nil {
+		t.Fatal(err)
+	}
+	key := thumb.String()
+	item := db.MediaItem{
+		ID: uuid.NewV4().String(), OwnerID: "u-2", StorageKey: file.String(), ThumbKey: &key,
+		OriginalName: "photo.jpg", MediaType: "image", MimeType: "image/jpeg",
+		SizeBytes: int64(len(original)), CreatedAt: time.Now().UTC(),
+		Visibility: db.VisibilityRestricted, AllowedUserIDs: []string{"u-3"},
+	}
+	if err := repo.CreateMediaItem(t.Context(), item); err != nil {
+		t.Fatal(err)
+	}
+	check := func(user string, status int, body, mime string) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/media/"+item.ID+"/preview", nil)
+		if user != "" {
+			req.Header.Set("X-User-Id", user)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != status || (status == http.StatusOK && (rec.Body.String() != body || rec.Header().Get("Content-Type") != mime)) {
+			t.Errorf("preview for %q: %d %q %q", user, rec.Code, rec.Header().Get("Content-Type"), rec.Body.String())
+		}
+	}
+	check("", http.StatusUnauthorized, "", "")
+	check("u-1", http.StatusNotFound, "", "")
+	check("u-2", http.StatusOK, preview, "image/png")
+	check("u-3", http.StatusOK, preview, "image/png")
+	if err := store.Remove(thumb); err != nil {
+		t.Fatal(err)
+	}
+	check("u-3", http.StatusOK, original, "image/jpeg")
+	if err := repo.TrashMedia(t.Context(), item.ID, item.OwnerID); err != nil {
+		t.Fatal(err)
+	}
+	check("u-3", http.StatusNotFound, "", "")
+	check("u-2", http.StatusNotFound, "", "")
 }
 
 func TestGalleryAccess(t *testing.T) {

@@ -23,12 +23,12 @@
     <symbol id="reload" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2 6M20 4v7h-7"/></symbol>
   </svg>
   <header><div class="wrap bar">
-    <div class="brand">
+    <a class="brand" href="#home" title="На главную">
       <svg viewBox="0 0 48 38" aria-hidden="true">
         <path fill="#6957ed" d="M12 35a11.5 11.5 0 0 1-1.6-22.9 14 14 0 0 1 27.3 1.4A10.8 10.8 0 0 1 37 35Z"/>
         <path fill="white" d="M24 28c-1.7-1.6-9.2-6.1-9.2-11a5.1 5.1 0 0 1 9.2-3 5.1 5.1 0 0 1 9.2 3c0 4.9-7.5 9.4-9.2 11"/>
       </svg>Family Cloud
-    </div>
+    </a>
     <div class="account" hidden><span id="status">Подключение</span><button id="avatar" aria-label="Показать мой ID" title="Мой ID">…</button><span id="user"></span><button id="logout">Выйти</button></div>
   </div></header>
   <section id="auth" hidden aria-label="Доступ к медиатеке">
@@ -46,7 +46,30 @@
       <button id="submitAccount">Войти</button>
     </form>
   </section>
+  <div id="home" role="main" aria-label="Главная" hidden>
+    <div class="homeGrid">
+      <section class="homePanel homeMedia" aria-label="Медиа">
+        <a class="homeTitle" href="#media">Медиа</a>
+        <div id="homePhotos"></div>
+        <a class="homeEmpty" href="#media" hidden>Загрузить первые фотографии</a>
+      </section>
+      <a class="homePanel homePersonal" href="#personal">
+        <span class="homeTitle">Личное</span>
+        <span class="personalArt" aria-hidden="true">
+          <span class="folderArt"></span>
+          <span class="prints"><i></i><i></i><i></i></span>
+        </span>
+      </a>
+      <section class="homePanel homeDirs" aria-label="Папки">
+        <a class="homeTitle" href="#folders">Папки</a>
+        <div id="homeFolders"></div>
+        <a class="homeEmpty" href="#folders" hidden>Создать первую папку</a>
+      </section>
+    </div>
+  </div>
+  <div id="notice" class="wrap" role="status" hidden></div>
   <main class="wrap" hidden>
+    <a class="back homeBack" href="#home">← На главную</a>
     <section id="drop">
       <h1>Загрузите фото и видео</h1>
       <p>Перетащите файлы сюда или выберите их на устройстве</p>
@@ -54,7 +77,6 @@
       <button id="choose" disabled><svg><use href="#upload"/></svg><span>Выбрать файлы</span></button>
       <small id="limit"></small>
     </section>
-    <div id="notice" role="status" hidden></div>
     <section aria-label="Медиатека" class="library">
       <div class="toolbar">
         <h2>Медиатека</h2><span id="count"></span>
@@ -75,6 +97,7 @@
       </div>
       <div class="folderBar">
         <button id="up" hidden>← Назад</button><strong id="place"></strong>
+        <label id="privateFilter" hidden><input type="checkbox" id="restrictedOnly"> Ограниченный доступ</label>
         <button id="manageFolder" hidden>Настройки папки</button>
         <button id="createFolder">+ Новая папка</button>
         <button id="trash">Корзина</button>

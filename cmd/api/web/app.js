@@ -15,6 +15,10 @@ const cards = new WeakMap();
 let items = [];
 let folders = [];
 let current = null;
+let section = 'home';
+let homePhotos = new Map();
+let homeFolderIDs = [];
+let requestIndex = 0;
 let page = null;
 let trash = false;
 let userID = '';
@@ -45,9 +49,16 @@ function switchMode(register) {
 }
 
 function promptLogin(error = '') {
+  requestIndex++;
   viewer.close();
   editor.close();
   folders = [];
+  homePhotos.clear();
+  homeFolderIDs = [];
+  $('#homePhotos').replaceChildren();
+  $('#homeFolders').replaceChildren();
+  $('#home').hidden = true;
+  message('');
   current = null;
   page = null;
   trash = false;
@@ -319,7 +330,6 @@ async function loadFolderMedia(state) {
     if (res.status === 401) return promptLogin('Войдите снова.');
     if (res.status === 404) {
       navigate(null);
-      await refresh();
       message('Папка больше недоступна.', true);
       return;
     }
@@ -353,15 +363,95 @@ function folderContents(folder, source, term) {
   return [...page.files.values()];
 }
 
+// При обновлении данных сохраняем порядок доступных элементов и только
+// заполняем освободившиеся места. Изменения прав берём из свежего ответа API.
+function sample(rows, ids, count) {
+  const available = new Map(rows.map(row => [row.id, row]));
+  const kept = [];
+  for (const id of ids) {
+    if (available.has(id)) {
+      kept.push(available.get(id));
+      available.delete(id);
+    }
+  }
+  const pool = [...available.values()];
+  while (kept.length < count && pool.length) {
+    const index = Math.floor(Math.random() * pool.length);
+    kept.push(pool[index]);
+    pool[index] = pool.at(-1);
+    pool.pop();
+  }
+  return kept;
+}
+
+function homePhoto(item) {
+  const button = document.createElement('button');
+  button.setAttribute('aria-label', item.original_name);
+  const url = fileURL(item);
+  const img = document.createElement('img');
+  img.alt = '';
+  img.onerror = () => {
+    img.onerror = () => { button.textContent = 'Нет превью'; };
+    img.src = url;
+  };
+  img.src = url + '/preview';
+  button.append(img);
+  return button;
+}
+
+function homeFolder(folder) {
+  const link = document.createElement('a');
+  link.href = '#folders/' + encodeURIComponent(folder.id);
+  link.title = folder.name;
+  const icon = document.createElement('span');
+  icon.className = 'folderArt';
+  const name = document.createElement('span');
+  name.className = 'folderName';
+  name.textContent = folder.name;
+  link.append(icon, name);
+  return link;
+}
+
+function renderHome() {
+  page = null;
+  displayed = sample(items.filter(m => m.type === 'image' && !m.deleted_at), homePhotos.keys(), 5);
+  const dirs = sample(folders.filter(f => !f.deleted_at), homeFolderIDs, 3);
+  homePhotos = new Map(displayed.map(item => {
+    const previous = homePhotos.get(item.id);
+    const button = previous?.querySelector('img') ? previous : homePhoto(item);
+    button.onclick = () => show(item);
+    return [item.id, button];
+  }));
+  $('#homePhotos').replaceChildren(...homePhotos.values());
+  homeFolderIDs = dirs.map(f => f.id);
+  $('#homeFolders').replaceChildren(...dirs.map(homeFolder));
+  $('.homeMedia .homeEmpty').hidden = displayed.length > 0;
+  $('.homeDirs .homeEmpty').hidden = dirs.length > 0;
+}
+
 function render() {
+  const home = section === 'home';
+  $('#home').hidden = !home;
+  $('main').hidden = home;
+  if (home) {
+    renderHome();
+    return;
+  }
+  const personal = section === 'personal';
+  const onlyRestricted = personal && $('#restrictedOnly').checked;
+  const mine = item => item.owner_id === userID && (!onlyRestricted || item.visibility === 'restricted');
+  $('#privateFilter').hidden = !personal;
   const term = query.value.trim().toLowerCase();
   const folder = folders.find(f => f.id === current);
   if (!folder) current = null;
   const shared = folder && folder.upload_policy !== 'owner';
   const owner = folder?.owner_id === userID;
-  const writable = !trash && (!folder || folder.can_upload);
+  const folderList = section === 'folders' && !folder;
+  $('.toolbar h2').textContent = personal ? 'Личное' : folderList ? 'Папки' : 'Медиатека';
+  $('.filters').hidden = folderList;
+  const writable = section === 'media' || folder?.can_upload;
   drop.hidden = !writable;
-  $('#createFolder').hidden = trash || (!!folder && !owner);
+  $('#createFolder').hidden = section !== 'folders' || (!!folder && !owner);
   $('#manageFolder').hidden = trash || !owner;
   $('#manageFolder').onclick = () => editResource(folder, true);
   files.accept = shared ? '.jpg,.jpeg,.png,.webp,.heic,.mp4,.mov,.webm' : allFormats;
@@ -371,11 +461,16 @@ function render() {
   $('#up').hidden = !folder;
   $('#place').textContent = trash ? 'Корзина' : (folder?.name || '');
   $('#trash').textContent = trash ? 'К медиатеке' : 'Корзина';
-  const folderIDs = new Set(folders.map(f=>f.id));
-  const here = id => trash || (term && !current) || (folderIDs.has(id) ? id : null) === current;
-  const visibleFolders = folders.filter(f => here(f.parent_id) && f.name.toLowerCase().includes(term));
+  const visibleFolders = folders.filter(f => {
+    if (!f.name.toLowerCase().includes(term)) return false;
+    if (personal) return mine(f);
+    return trash || (section === 'folders' && ((!current && term) || f.parent_id === current));
+  });
   listFolders.replaceChildren(...visibleFolders.map(folderCard));
-  let source = items.filter(m => here(m.folder_id));
+  let source = items;
+  if (folderList) source = [];
+  else if (personal) source = items.filter(mine);
+  else if (folder) source = items.filter(m => m.folder_id === current);
   if (folder && !trash) source = folderContents(folder, source, term);
   else page = null;
   const pending = page?.more;
@@ -389,6 +484,7 @@ function render() {
   if (sortBy.value === 'old') shown.reverse();
   if (sortBy.value === 'size') shown.sort((a,b) => b.size - a.size);
   if (sortBy.value === 'name') shown.sort((a,b) => a.name.localeCompare(b.name, 'ru', { numeric:true }));
+  $('#count').hidden = folderList;
   $('#count').textContent = (pending ? 'Показано ' : '') + count(shown.length);
   displayed = shown;
   gallery.replaceChildren(...shown.map(card));
@@ -397,9 +493,11 @@ function render() {
     else viewer.close();
   }
   $('#empty').hidden = pending || shown.length + visibleFolders.length > 0;
-  $('#empty h3').textContent = term || filter ? 'Ничего не найдено' : trash ? 'Корзина пуста' : current ? 'Папка пуста' : 'В медиатеке пока пусто';
+  $('#empty h3').textContent = term || filter ? 'Ничего не найдено' : trash ? 'Корзина пуста' : current ? 'Папка пуста' :
+    folderList ? 'Папок пока нет' : personal ? 'Нет личных файлов' : 'В медиатеке пока пусто';
   $('#empty p').textContent = term || filter ? 'Измените запрос или выберите другой фильтр.' :
-    writable ? 'Здесь появятся ваши фото и видео.' : 'У вас есть доступ для просмотра.';
+    folderList ? 'Создайте первую папку.' : onlyRestricted ? 'Снимите фильтр ограниченного доступа.' :
+    personal || writable ? 'Здесь появятся ваши фото и видео.' : '';
 }
 
 function select(type) {
@@ -419,17 +517,32 @@ for (const btn of document.querySelectorAll('[data-view]')) {
 query.oninput = render;
 sortBy.onchange = render;
 
+$('#restrictedOnly').onchange = render;
+
 async function refresh() {
-  const suffix = trash ? '?trash=1' : '';
+  const request = ++requestIndex;
+  const [route, folderID] = location.hash.slice(1).split('/');
+  const target = ['media','personal','folders','trash'].includes(route) ? route : 'home';
+  const suffix = target === 'trash' ? '?trash=1' : '';
   const [res,dirs] = await Promise.all([fetch(api + suffix),fetch(folderURL + suffix)]);
+  if (request !== requestIndex) return;
   if (res.status === 401 || dirs.status === 401) return promptLogin();
   if (!res.ok || !dirs.ok) throw new Error('Медиатека недоступна.');
-  const data = await res.json();
-  folders = await dirs.json();
+  const [data, directory] = await Promise.all([res.json(), dirs.json()]);
+  if (request !== requestIndex) return;
+  section = target;
+  trash = section === 'trash';
+  folders = directory;
+  current = section === 'folders' && folderID ?
+    folders.find(f => encodeURIComponent(f.id) === folderID)?.id || null : null;
+  if (userID !== data.user_id) {
+    homePhotos.clear();
+    homeFolderIDs = [];
+  }
   userID = data.user_id;
   $('#adminLink').hidden = data.role !== 'admin';
   $('#auth').hidden = true;
-  $('.account').hidden = $('main').hidden = false;
+  $('.account').hidden = false;
   items = data.items;
   limit = data.limit;
   $('#status').textContent = 'На связи';
@@ -545,11 +658,28 @@ drop.ondrop = e => {
 refresh().catch(() => promptLogin('Не удалось открыть медиатеку. Проверьте соединение.'));
 
 function navigate(id) {
-  current = id;
-  query.value = '';
-  message('');
-  select('');
+  location.hash = id ? 'folders/' + encodeURIComponent(id) : 'folders';
 }
+
+window.addEventListener('hashchange', async () => {
+  if (!userID) return;
+  viewer.close();
+  editor.close();
+  page = null;
+  message('');
+  query.value = '';
+  $('#restrictedOnly').checked = false;
+  filter = '';
+  for (const btn of document.querySelectorAll('[data-type]')) {
+    btn.setAttribute('aria-pressed', btn.dataset.type === '');
+  }
+  try {
+    await refresh();
+    window.scrollTo(0,0);
+  } catch {
+    message('Не удалось открыть раздел. Обновите страницу.',true);
+  }
+});
 
 function folderCard(folder) {
   const row = document.createElement('div');
@@ -583,19 +713,8 @@ function folderCard(folder) {
 
 $('#up').onclick = () => navigate(folders.find(f => f.id === current)?.parent_id || null);
 $('#avatar').onclick = () => window.prompt('Ваш ID для доступа к файлам',userID);
-$('#trash').onclick = async () => {
-  if (busy) return;
-  $('#trash').disabled = true;
-  trash = !trash;
-  try {
-    await refresh();
-    navigate(null);
-  } catch {
-    trash = !trash;
-    message('Ошибка загрузки. Повторите попытку.',true);
-  } finally {
-    $('#trash').disabled = false;
-  }
+$('#trash').onclick = () => {
+  if (!busy) location.hash = trash ? 'media' : 'trash';
 };
 
 async function change(url, method, body) {

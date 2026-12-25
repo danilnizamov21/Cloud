@@ -268,3 +268,93 @@ summary { cursor:pointer }
 #userChoices label:hover { background:#f3f1ff }
 #userChoices input { width:17px; height:17px; flex:none; margin:0; accent-color:var(--accent) }
 #userStatus:not(:empty) { display:block; padding:0 12px 12px }
+
+/* Главная. Все размеры внутри сетки привязаны к ширине макета 1004 px. */
+body:has(#home:not([hidden])) { background:#719bd2 url(/home.svg) center / 100% 100% fixed no-repeat }
+body:has(#home:not([hidden])) > header { display:none }
+#home { min-height:100dvh; display:flex; flex-direction:column; align-items:center; padding:16px 0 }
+#home::before,#home::after { content:""; flex:37 }
+#home::after { flex:63 }
+#home:not([hidden]) + #notice { position:fixed; bottom:14px; left:50%; transform:translateX(-50%); width:fit-content; max-width:90%; pointer-events:none }
+.homeGrid {
+  display:grid; width:min(1004px,92vw,131dvh); container-type:inline-size;
+  grid-template-columns:321fr 663fr; column-gap:1.992%;
+  font-family:Inter,"SF Pro Display",system-ui,sans-serif; color:white
+}
+.homePanel {
+  min-width:0; height:34.46cqw; display:flex; flex-direction:column; align-items:stretch; justify-content:flex-start; gap:0;
+  background:rgb(8 126 237 / 23%); backdrop-filter:blur(1px);
+  border:1px solid #e1efff; border-radius:4.48cqw; overflow:hidden;
+  box-shadow:inset 0 0 32px #c7e4ff26
+}
+.homeMedia { grid-column:1/-1; margin-bottom:2.19cqw }
+.homeGrid a { color:inherit; border-radius:0 }
+.homeGrid .homePersonal { border-radius:4.48cqw }
+.homeTitle {
+  display:flex; align-items:center; justify-content:flex-start; flex:none; height:7.87cqw;
+  padding:0 2.49cqw; background:#76b1fd; font-size:clamp(20px,3.187cqw,32px); line-height:1;
+  font-weight:500; -webkit-text-stroke:.015em; box-shadow:0 5px 16px #a5ceff26
+}
+.homeTitle:hover,.homePersonal:hover .homeTitle { background:#6ba8f8 }
+.homeGrid :focus-visible { outline:3px solid white; outline-offset:-4px }
+#homePhotos,#homeFolders,.personalArt { display:flex; align-items:flex-start }
+#homePhotos { padding:4.08cqw 1.89cqw 0; gap:1.96cqw }
+#homePhotos button {
+  flex:0 0 calc((100% - 7.84cqw) / 5); min-width:0; aspect-ratio:177/164; position:relative;
+  border-radius:0; overflow:hidden; background:#22569566; font-size:14px; color:white
+}
+#homePhotos img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; transition:transform .2s ease }
+#homePhotos button:hover img { transform:scale(1.045) }
+#homeFolders { padding:4.68cqw 2.5cqw 0 0; justify-content:space-around }
+#homeFolders a {
+  width:29%; flex-direction:column; min-width:0; gap:.49cqw;
+  font-size:clamp(13px,1.594cqw,16px); line-height:1.3; font-weight:400
+}
+#homeFolders .folderName { max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.folderArt {
+  display:block; position:relative; width:13.65cqw; aspect-ratio:137/122;
+  --front:#b1d4ff; transition:transform .18s ease
+}
+.folderArt::before {
+  content:""; position:absolute; inset:0 44% 15% 0; border-radius:1.45cqw .8cqw 0 0;
+  background:#badcff; box-shadow:inset 1px 1px #fff
+}
+.folderArt::after {
+  content:""; position:absolute; inset:14.75% 0 0; border-radius:1.45cqw;
+  background:var(--front); box-shadow:inset 0 -.22cqw .88cqw #174d9b91
+}
+#homeFolders a:hover .folderArt,.homePersonal:hover .folderArt { transform:translateY(-3px) }
+.personalArt { padding:2.99cqw 2.19cqw 0; justify-content:space-between }
+.personalArt .folderArt { width:9.96cqw; --front:#aaceff }
+.prints { position:relative; display:block; width:11.55cqw; aspect-ratio:116/89 }
+.prints i { position:absolute; width:47%; height:73%; top:13%; left:11%; background:#badcff; transform:rotate(-30deg) }
+.prints i:nth-child(2) { left:31%; top:9%; transform:rotate(-15deg) }
+.prints i:nth-child(3) { left:47%; top:17%; transform:rotate(15deg) }
+.prints i::before { content:""; position:absolute; inset:10% 15% 29%; background:#30579d; box-shadow:inset 0 0 .95cqw #8cb8f7 }
+.homeGrid .homeEmpty { margin:auto; align-self:center; font-size:clamp(15px,2cqw,20px); text-decoration:underline; text-underline-offset:4px; padding:14px }
+#homePhotos:empty,#homeFolders:empty { display:none }
+.homeBack { margin-top:20px }
+#privateFilter { display:flex; align-items:center; gap:7px; cursor:pointer }
+#restrictedOnly { width:17px; height:17px; accent-color:var(--accent) }
+@media(max-width:680px) {
+  .homeGrid { width:92vw; grid-template-columns:35fr 62fr; column-gap:3% }
+  .homePanel { height:auto; min-height:52cqw; border-radius:6cqw }
+  .homeGrid .homePersonal { border-radius:6cqw }
+  .homeTitle { height:clamp(48px,12cqw,60px); padding:0 4cqw }
+  .homeMedia { margin-bottom:3cqw }
+  #homePhotos { flex-wrap:wrap; gap:2.5cqw; padding:4cqw }
+  #homePhotos button { flex-basis:calc((100% - 5cqw)/3); font-size:12px }
+  .personalArt { padding:5cqw; flex-direction:column; gap:4cqw; align-items:center }
+  .personalArt .folderArt,.prints { width:17cqw }
+  #homeFolders { padding:3cqw; flex-direction:column; gap:2cqw }
+  #homeFolders a { flex-direction:row; width:100%; justify-content:flex-start; gap:3cqw; font-size:15px; min-height:44px }
+  #homeFolders .folderArt { flex:none; width:12cqw }
+  .folderArt::after { border-radius:2cqw }
+  .homeEmpty { text-align:center }
+}
+@media(max-height:500px) and (min-width:681px) {
+  .homeGrid { width:min(92vw,720px) }
+}
+@media(prefers-reduced-motion:reduce) {
+  #homePhotos img,.folderArt { transition:none }
+}

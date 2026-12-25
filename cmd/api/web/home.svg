@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1728" height="1117" viewBox="0 0 1728 1117" preserveAspectRatio="none">
+  <defs>
+    <linearGradient id="sky">
+      <stop stop-color="#d2e5fa"/>
+      <stop offset="1" stop-color="#b6d5f8"/>
+    </linearGradient>
+    <linearGradient id="middle" x1="58%" x2="100%" y1="0%" y2="10%">
+      <stop stop-color="#719bd2"/>
+      <stop offset="1" stop-color="#608fcb"/>
+    </linearGradient>
+    <linearGradient id="front" x1="65%" x2="100%" y1="60%" y2="46%">
+      <stop stop-color="#2f5598"/>
+      <stop offset="1" stop-color="#2c63a7"/>
+    </linearGradient>
+    <filter id="shadow" x="-20%" y="-30%" width="140%" height="160%">
+      <feDropShadow dx="-2" dy="-6" stdDeviation="22" flood-color="#081626" flood-opacity=".19"/>
+    </filter>
+  </defs>
+  <path fill="url(#sky)" d="M0 0H1728V1117H0z"/>
+  <path fill="#a0bfea" filter="url(#shadow)" d="M-50 300C150 286 310 380 511 358S735 48 1129 0L1750 -25V1200H-50Z"/>
+  <path fill="url(#middle)" filter="url(#shadow)" d="M-60 885C177 425 386 580 655 499C935 409 757 139 1254 0L1760 -70V1200H-60Z"/>
+  <path fill="url(#front)" filter="url(#shadow)" d="M85 1185C431 568 519 746 863 665C1091 591 879 269 1764 272V1185Z"/>
+</svg>
