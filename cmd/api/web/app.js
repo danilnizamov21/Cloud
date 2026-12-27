@@ -11,6 +11,10 @@ const allFormats = files.accept;
 const query = $('#query');
 const notice = $('#notice');
 const sortBy = $('#sortBy');
+const library = $('.library');
+const mediaFilters = $('#mediaFilters');
+const mediaOrder = $('.mediaOrder');
+const mediaOrderOptions = $('#mediaOrderOptions');
 const cards = new WeakMap();
 let items = [];
 let folders = [];
@@ -21,6 +25,7 @@ let homeFolderIDs = [];
 let requestIndex = 0;
 let page = null;
 let trash = false;
+let requestedTrash = false;
 let userID = '';
 const editor = $('#editor');
 const edit = $('#editForm');
@@ -50,6 +55,7 @@ function switchMode(register) {
 
 function promptLogin(error = '') {
   requestIndex++;
+  setMediaFiltersOpen(false);
   viewer.close();
   editor.close();
   folders = [];
@@ -61,7 +67,8 @@ function promptLogin(error = '') {
   message('');
   current = null;
   page = null;
-  trash = false;
+  trash = requestedTrash = false;
+  filter = '';
   userID = '';
   listFolders.replaceChildren();
   items = [];
@@ -128,10 +135,15 @@ function count(n) {
   return n + ' ' + ({ one:'файл', few:'файла', many:'файлов' })[form];
 }
 
+let noticeTimer;
 function message(text, error = false) {
+  clearTimeout(noticeTimer);
   notice.hidden = !text;
   notice.classList.toggle('error', error);
   notice.textContent = text;
+  if (section === 'media' && text && !error) {
+    noticeTimer = setTimeout(() => { notice.hidden = true; }, 4500);
+  }
 }
 
 function mediaElement(item, full) {
@@ -145,27 +157,38 @@ function mediaElement(item, full) {
     el.alt = full ? item.original_name : '';
     el.loading = full ? 'eager' : 'lazy';
   }
-  el.addEventListener('error', () => {
+  const url = fileURL(item);
+  const preview = !full && !video && (section === 'media' || section === 'home');
+  const previewURL = preview ? fileURL(item, true) : '';
+  el.onerror = () => {
+    if (preview && el.getAttribute('src') === previewURL) {
+      el.src = url;
+      return;
+    }
     el.replaceWith(full ? 'Нет предпросмотра. Скачайте оригинал.' : 'Нет превью');
-  });
-  el.src = fileURL(item);
+  };
+  el.src = previewURL || url;
   return el;
 }
 
-function fileURL(item) {
-  return api + '/' + encodeURIComponent(item.id) + (trash ? '?trash=1' : '');
+function fileURL(item, preview = false) {
+  return resourceURL(item, false) + (preview ? '/preview' : '') + (trash ? '?trash=1' : '');
 }
 
 const stage = $('#stage');
 const fullscreen = $('#fullscreen');
+const mediaBack = $('.mediaHeading a');
 const dateFormat = new Intl.DateTimeFormat(undefined, {dateStyle:'medium', timeStyle:'short'});
+const panelDate = new Intl.DateTimeFormat('ru-RU', {day:'2-digit', month:'2-digit', year:'numeric'});
 let displayed = [];
 let viewing = null;
 
 function displayTime(selector, value) {
   const el = $(selector);
   el.dateTime = value;
-  el.textContent = dateFormat.format(new Date(value));
+  const date = new Date(value);
+  el.title = dateFormat.format(date);
+  el.textContent = section === 'media' ? panelDate.format(date) : el.title;
 }
 
 function updateNavigation() {
@@ -187,16 +210,18 @@ function show(item) {
       const access = document.createElement('button');
       access.id = 'editMedia';
       access.textContent = 'Доступ';
-      access.onclick = () => { viewer.close(); editResource(item, false); };
+      access.onclick = () => editResource(item, false);
       actions.append(access);
     }
     const remove = document.createElement('button');
     remove.id = 'trashMedia';
-    remove.textContent = trash ? 'Восстановить' : 'В корзину';
+    remove.textContent = trash ? 'Восстановить' : 'Удалить';
+    if (!trash) remove.title = 'Переместить в корзину';
     remove.onclick = () => move(item, false);
     actions.append(remove);
   }
   $('#filename').textContent = item.original_name;
+  $('#details').scrollTop = 0;
   $('#fileAuthor').textContent = item.owner_display_name;
   $('#fileSize').textContent = size(item.size);
   displayTime('#takenAt', item.taken_at);
@@ -205,7 +230,14 @@ function show(item) {
   $('#preview').replaceChildren(mediaElement(item, true));
   fullscreen.hidden = item.type !== 'image' && !viewer.classList.contains('immersive');
   updateNavigation();
-  if (!viewer.open) viewer.showModal();
+  if (viewer.open) return;
+  if (section === 'media') {
+    setMediaFiltersOpen(false);
+    mediaBack.title = 'К списку медиа';
+    viewer.show();
+  } else {
+    viewer.showModal();
+  }
 }
 
 function step(direction) {
@@ -220,7 +252,7 @@ function setImmersive(active) {
   // При переходе на видео кнопка выхода должна оставаться доступной.
   fullscreen.hidden = !active && displayed.find(m => m.id === viewing)?.type !== 'image';
   fullscreen.setAttribute('aria-pressed',active);
-  $('#fullscreen span').textContent = active ? 'Вернуться' : 'Во весь экран';
+  $('#fullscreen span').textContent = active ? 'Вернуться' : 'Открыть в полном экране';
   $('#fullscreen path').setAttribute('d',active ?
     'M10 4v6H4m16 0h-6V4M4 14h6v6m4 0v-6h6' :
     'M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6');
@@ -256,22 +288,34 @@ $('#previous').onclick = () => step(-1);
 $('#next').onclick = () => step(1);
 let swipeStart = null;
 stage.addEventListener('touchstart', e => {
-  swipeStart = viewer.classList.contains('immersive') && e.target instanceof HTMLImageElement &&
+  swipeStart = e.target instanceof HTMLImageElement &&
     e.touches.length === 1 ? e.touches[0] : null;
 }, {passive:true});
 stage.addEventListener('touchcancel', () => { swipeStart = null; });
 stage.addEventListener('touchend', e => {
   const start = swipeStart;
   swipeStart = null;
-  if (!start || e.touches.length || !viewer.classList.contains('immersive')) return;
+  if (!start || e.touches.length) return;
   const dx = e.changedTouches[0].clientX - start.clientX;
   const dy = e.changedTouches[0].clientY - start.clientY;
   if (Math.abs(dx) >= 50 && Math.abs(dx) > Math.abs(dy) * 1.5) step(dx < 0 ? 1 : -1);
 }, {passive:true});
 $('#closeViewer').onclick = () => viewer.close();
+mediaBack.onclick = e => {
+  if (!viewer.open) return;
+  e.preventDefault();
+  viewer.close();
+};
 // На границе списка нажатая кнопка отключается и браузер переводит фокус на body.
 document.addEventListener('keydown', e => {
-  if (!viewer.open || e.altKey || e.ctrlKey || e.metaKey || e.target instanceof HTMLVideoElement) return;
+  if (!viewer.open || editor.open || !mediaOrderOptions.hidden || e.altKey || e.ctrlKey || e.metaKey) return;
+  if (e.key === 'Escape' && section === 'media') {
+    e.preventDefault();
+    if (viewer.classList.contains('immersive')) leaveFullscreen();
+    else viewer.close();
+    return;
+  }
+  if (e.target instanceof HTMLVideoElement) return;
   if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
     e.preventDefault();
     step(e.key === 'ArrowLeft' ? -1 : 1);
@@ -284,6 +328,12 @@ viewer.oncancel = e => {
   }
 };
 viewer.onclose = () => {
+  if (viewer.open) return;
+  mediaBack.title = 'На главную';
+  if (section === 'media' && !editor.open) {
+    const item = displayed.find(m => m.id === viewing);
+    cards.get(item)?.focus({preventScroll:true});
+  }
   viewing = null;
   leaveFullscreen();
   $('#preview').replaceChildren();
@@ -308,6 +358,7 @@ function card(item) {
     meta.prepend(author);
   }
   button.title = item.name;
+  button.setAttribute('aria-label', item.original_name || item.name);
   button.append(thumb, title, meta);
   button.onclick = () => show(item);
   cards.set(item, button);
@@ -387,14 +438,8 @@ function sample(rows, ids, count) {
 function homePhoto(item) {
   const button = document.createElement('button');
   button.setAttribute('aria-label', item.original_name);
-  const url = fileURL(item);
-  const img = document.createElement('img');
-  img.alt = '';
-  img.onerror = () => {
-    img.onerror = () => { button.textContent = 'Нет превью'; };
-    img.src = url;
-  };
-  img.src = url + '/preview';
+  const img = mediaElement(item, false);
+  img.loading = 'eager';
   button.append(img);
   return button;
 }
@@ -431,6 +476,9 @@ function renderHome() {
 
 function render() {
   const home = section === 'home';
+  const media = section === 'media';
+  $('main').classList.toggle('mediaScreen', media);
+  $('main').classList.toggle('trashTab', trash);
   $('#home').hidden = !home;
   $('main').hidden = home;
   if (home) {
@@ -441,12 +489,17 @@ function render() {
   const onlyRestricted = personal && $('#restrictedOnly').checked;
   const mine = item => item.owner_id === userID && (!onlyRestricted || item.visibility === 'restricted');
   $('#privateFilter').hidden = !personal;
-  const term = query.value.trim().toLowerCase();
+  const term = media ? '' : query.value.trim().toLowerCase();
   const folder = folders.find(f => f.id === current);
   if (!folder) current = null;
   const shared = folder && folder.upload_policy !== 'owner';
   const owner = folder?.owner_id === userID;
   const folderList = section === 'folders' && !folder;
+  for (const btn of document.querySelectorAll('[data-type]')) {
+    btn.setAttribute('aria-pressed', btn.dataset.type === (trash ? 'trash' : filter));
+  }
+  $('#libraryTools').hidden = media;
+  $('#choose span').textContent = media ? 'Добавить' : 'Выбрать файлы';
   $('.toolbar h2').textContent = personal ? 'Личное' : folderList ? 'Папки' : 'Медиатека';
   $('.filters').hidden = folderList;
   const writable = section === 'media' || folder?.can_upload;
@@ -459,8 +512,7 @@ function render() {
   $('#drop p').textContent = shared ? 'Добавляйте фото и видео в формате JPEG, PNG, WebP, HEIC, MP4, MOV или WebM.' :
     'Перетащите файлы сюда или выберите их на устройстве';
   $('#up').hidden = !folder;
-  $('#place').textContent = trash ? 'Корзина' : (folder?.name || '');
-  $('#trash').textContent = trash ? 'К медиатеке' : 'Корзина';
+  $('#place').textContent = folder?.name || '';
   const visibleFolders = folders.filter(f => {
     if (!f.name.toLowerCase().includes(term)) return false;
     if (personal) return mine(f);
@@ -481,9 +533,10 @@ function render() {
     $('#more').textContent = page.error ? 'Повторить' : 'Показать ещё';
   }
   const shown = source.filter(m => (!filter || filter === m.type) && m.name.toLowerCase().includes(term));
-  if (sortBy.value === 'old') shown.reverse();
-  if (sortBy.value === 'size') shown.sort((a,b) => b.size - a.size);
-  if (sortBy.value === 'name') shown.sort((a,b) => a.name.localeCompare(b.name, 'ru', { numeric:true }));
+  const order = media ? $('#mediaOrderOptions input:checked').value : sortBy.value;
+  if (order === 'old') shown.reverse();
+  if (order === 'size') shown.sort((a,b) => b.size - a.size);
+  if (order === 'name') shown.sort((a,b) => a.name.localeCompare(b.name, 'ru', { numeric:true }));
   $('#count').hidden = folderList;
   $('#count').textContent = (pending ? 'Показано ' : '') + count(shown.length);
   displayed = shown;
@@ -496,15 +549,26 @@ function render() {
   $('#empty h3').textContent = term || filter ? 'Ничего не найдено' : trash ? 'Корзина пуста' : current ? 'Папка пуста' :
     folderList ? 'Папок пока нет' : personal ? 'Нет личных файлов' : 'В медиатеке пока пусто';
   $('#empty p').textContent = term || filter ? 'Измените запрос или выберите другой фильтр.' :
+    trash ? 'Здесь появятся удалённые фото, видео и папки.' :
     folderList ? 'Создайте первую папку.' : onlyRestricted ? 'Снимите фильтр ограниченного доступа.' :
     personal || writable ? 'Здесь появятся ваши фото и видео.' : '';
 }
 
-function select(type) {
-  filter = type;
-  for (const btn of document.querySelectorAll('[data-type]')) {
-    btn.setAttribute('aria-pressed', btn.dataset.type === type);
+async function select(type) {
+  if (section === 'media') viewer.close();
+  library.scrollTop = 0;
+  // При быстром переключении новый запрос должен заменить ещё не завершённый.
+  if (trash !== (type === 'trash') || requestedTrash !== trash) {
+    message('');
+    try {
+      await refresh(type);
+    } catch {
+      message('Не удалось переключить вкладку. Попробуйте ещё раз.', true);
+    }
+    return;
   }
+  if (trash) return;
+  filter = type;
   render();
 }
 for (const btn of document.querySelectorAll('[data-type]')) btn.onclick = () => select(btn.dataset.type);
@@ -514,24 +578,60 @@ for (const btn of document.querySelectorAll('[data-view]')) {
     for (const other of document.querySelectorAll('[data-view]')) other.setAttribute('aria-pressed', other === btn);
   };
 }
+function setMediaFiltersOpen(open) {
+  mediaFilters.setAttribute('aria-expanded', String(open));
+  mediaOrderOptions.hidden = !open;
+}
+mediaFilters.onclick = () => setMediaFiltersOpen(mediaOrderOptions.hidden);
+mediaOrderOptions.onchange = () => {
+  viewer.close();
+  library.scrollTop = 0;
+  render();
+};
+mediaOrder.onkeydown = e => {
+  if (e.key === 'Escape' && !mediaOrderOptions.hidden) {
+    e.stopPropagation();
+    setMediaFiltersOpen(false);
+    mediaFilters.focus();
+  }
+};
+mediaOrder.onfocusout = e => {
+  if (e.relatedTarget && !mediaOrder.contains(e.relatedTarget)) setMediaFiltersOpen(false);
+};
+document.addEventListener('pointerdown', e => {
+  if (!mediaOrderOptions.hidden && !mediaOrder.contains(e.target)) setMediaFiltersOpen(false);
+});
 query.oninput = render;
 sortBy.onchange = render;
 
 $('#restrictedOnly').onchange = render;
 
-async function refresh() {
+async function refresh(tab) {
   const request = ++requestIndex;
   const [route, folderID] = location.hash.slice(1).split('/');
-  const target = ['media','personal','folders','trash'].includes(route) ? route : 'home';
-  const suffix = target === 'trash' ? '?trash=1' : '';
+  // Поддерживаем старые закладки на #trash.
+  const target = route === 'trash' ? 'media' : ['media','personal','folders'].includes(route) ? route : 'home';
+  const showTrash = route === 'trash' || (target === 'media' && (tab === undefined ? trash : tab === 'trash'));
+  requestedTrash = showTrash;
+  const suffix = showTrash ? '?trash=1' : '';
   const [res,dirs] = await Promise.all([fetch(api + suffix),fetch(folderURL + suffix)]);
   if (request !== requestIndex) return;
   if (res.status === 401 || dirs.status === 401) return promptLogin();
   if (!res.ok || !dirs.ok) throw new Error('Медиатека недоступна.');
   const [data, directory] = await Promise.all([res.json(), dirs.json()]);
   if (request !== requestIndex) return;
+  if (route === 'trash') history.replaceState(null, '', '#media');
+  if (section !== target) {
+    // В медиатеке диалог занимает место сетки. В остальных разделах он модальный.
+    if (target === 'media') $('main').append(viewer);
+    else if (section === 'media') document.body.append(viewer);
+    setMediaFiltersOpen(false);
+    library.scrollTop = 0;
+    gallery.classList.toggle('list', target !== 'media' && $('[data-view="list"]').getAttribute('aria-pressed') === 'true');
+  }
   section = target;
-  trash = section === 'trash';
+  trash = showTrash;
+  filter = trash ? '' : (tab ?? filter);
   folders = directory;
   current = section === 'folders' && folderID ?
     folders.find(f => encodeURIComponent(f.id) === folderID)?.id || null : null;
@@ -550,7 +650,7 @@ async function refresh() {
   $('#user').textContent = data.display_name;
   $('#avatar').textContent = data.display_name.slice(0,1).toUpperCase();
   $('#limit').textContent = 'До ' + size(limit) + ' на файл';
-  choose.disabled = busy;
+  choose.disabled = busy || trash;
   render();
 }
 
@@ -625,7 +725,7 @@ async function upload(batch) {
     if (done) {
       query.value = '';
       sortBy.value = 'new';
-      select('');
+      filter = '';
     }
     try {
       await refresh();
@@ -636,7 +736,7 @@ async function upload(batch) {
   message(['Загружено ' + done + ' из ' + batch.length, ...errors].join('\n'), errors.length > 0);
   busy = false;
   $('#logout').disabled = false;
-  choose.disabled = false;
+  choose.disabled = trash;
 }
 
 choose.onclick = () => files.click();
@@ -644,14 +744,19 @@ files.onchange = () => {
   upload([...files.files]);
   files.value = '';
 };
-drop.ondragover = e => {
+$('main').ondragover = e => {
+  if (drop.hidden || (section !== 'media' && !drop.contains(e.target))) return;
   e.preventDefault();
   if (!choose.disabled) drop.classList.add('over');
 };
-drop.ondragleave = e => { if (!drop.contains(e.relatedTarget)) drop.classList.remove('over'); };
-drop.ondrop = e => {
+$('main').ondragleave = e => {
+  const zone = section === 'media' ? e.currentTarget : drop;
+  if (!zone.contains(e.relatedTarget)) drop.classList.remove('over');
+};
+$('main').ondrop = e => {
   e.preventDefault();
   drop.classList.remove('over');
+  if (section !== 'media' && !drop.contains(e.target)) return;
   upload([...e.dataTransfer.files]);
 };
 
@@ -661,7 +766,8 @@ function navigate(id) {
   location.hash = id ? 'folders/' + encodeURIComponent(id) : 'folders';
 }
 
-window.addEventListener('hashchange', async () => {
+window.addEventListener('hashchange', () => openSection());
+async function openSection(tab = '') {
   if (!userID) return;
   viewer.close();
   editor.close();
@@ -669,17 +775,13 @@ window.addEventListener('hashchange', async () => {
   message('');
   query.value = '';
   $('#restrictedOnly').checked = false;
-  filter = '';
-  for (const btn of document.querySelectorAll('[data-type]')) {
-    btn.setAttribute('aria-pressed', btn.dataset.type === '');
-  }
   try {
-    await refresh();
+    await refresh(tab);
     window.scrollTo(0,0);
   } catch {
     message('Не удалось открыть раздел. Обновите страницу.',true);
   }
-});
+}
 
 function folderCard(folder) {
   const row = document.createElement('div');
@@ -687,7 +789,7 @@ function folderCard(folder) {
   const label = document.createElement('span');
   label.textContent = folder.name;
   open.append(label);
-  if (folder.upload_policy !== 'owner') {
+  if (!trash && folder.upload_policy !== 'owner') {
     const badge = document.createElement('small');
     const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     const use = document.createElementNS(icon.namespaceURI, 'use');
@@ -714,7 +816,9 @@ function folderCard(folder) {
 $('#up').onclick = () => navigate(folders.find(f => f.id === current)?.parent_id || null);
 $('#avatar').onclick = () => window.prompt('Ваш ID для доступа к файлам',userID);
 $('#trash').onclick = () => {
-  if (!busy) location.hash = trash ? 'media' : 'trash';
+  if (busy) return;
+  history.pushState(null, '', '#media');
+  openSection('trash');
 };
 
 async function change(url, method, body) {

@@ -87,9 +87,15 @@ h3 { font-size: 20px; letter-spacing: -.45px; margin: 10px 0 4px }
 dialog { width: min(960px,94%); max-height: 94dvh; padding: 16px; border: 0; border-radius: 18px; color: inherit }
 dialog::backdrop { background: #11152cbb }
 body:has(#viewer[open]) { overflow:hidden }
-#viewer { padding:0; width:min(1130px,94vw); height:min(760px,78dvh); box-shadow:0 24px 80px #0808224d }
-#viewer[open] { display:grid; grid-template-columns:minmax(0,1fr) 294px; grid-template-rows:minmax(0,1fr) }
+#viewer {
+  padding:0; width:min(1239px,94vw); height:min(890px,88dvh); overflow:hidden;
+  border-radius:0; background:#639bdb; color:white; container-type:size;
+  box-shadow:0 4px 4px #0004, inset 0 0 0 1px white;
+  font-family:"Inter Media",system-ui,sans-serif; font-optical-sizing:none;
+}
+#viewer[open] { display:grid; grid-template-columns:minmax(0,1fr) max(255px,28.65%); grid-template-rows:minmax(0,1fr) }
 #stage { min-width:0; position:relative; background:#10111b; color:white; isolation:isolate }
+#stage:focus { outline:none }
 #preview { position:absolute; inset:0; display:grid; place-items:center; text-align:center; overflow:hidden }
 #preview :is(img,video) { position:absolute; width:100%; height:100%; object-fit:contain }
 #stage button,#position { position:absolute; color:white; background:#121321ad; border:1px solid #ffffff36; backdrop-filter:blur(10px) }
@@ -102,29 +108,54 @@ body:has(#viewer[open]) { overflow:hidden }
 #position,#fullscreen { top:16px; height:36px; border-radius:18px; font-size:13px; padding:0 13px }
 #position { display:flex; align-items:center; font-variant-numeric:tabular-nums }
 #fullscreen svg { width:16px; height:16px }
-#details { padding:22px; display:flex; flex-direction:column; overflow:auto; overflow-wrap:anywhere }
-.dialogBar { justify-content:space-between; color:var(--muted); font-size:14px }
-#closeViewer { padding:7px; color:#4e536e; background:#f3f4fa; border-radius:50% }
-#closeViewer:hover { background:#edeaff; color:var(--accent) }
-#filename { font-size:18px; letter-spacing:-.4px; line-height:1.35; margin-top:18px; text-wrap:balance }
-#details dl { display:grid; gap:18px; margin:20px 0; padding:20px 0 0; border-top:1px solid var(--line) }
-#details dt { color:var(--muted); font-size:13px }
-#details dd { margin:2px 0 0; font-size:15px; font-weight:550 }
-#download { margin-top:auto; font-size:14px }
-#viewer #mediaActions button { flex:1; white-space:nowrap; font-size:14px }
-@media(max-width:760px) {
-  #viewer { height:min(86dvh,820px); width:94vw }
-  #viewer[open] { grid-template-columns:100%; grid-template-rows:55% 45% }
-  #details { padding:14px 18px 18px }
-  #filename { font-size:17px; margin-top:6px }
+#viewer:not(.immersive) #fullscreen {
+  top:12px; right:12px; width:min(224px,calc(100% - 24px)); padding:0 4px; font-size:16px; font-weight:400;
+  background:#0022ff87; border-color:#012cff; border-radius:20px; backdrop-filter:none;
+}
+#viewer:not(.immersive) #fullscreen:hover { background:#0022ffcf }
+#viewer:not(.immersive) #fullscreen svg { display:none }
+#viewer:not(.immersive) #position { opacity:0; pointer-events:none }
+@media (hover:hover) {
+  #viewer:not(.immersive) #stage:not(:hover) .step:not(:focus-visible) { opacity:0 }
+}
+#viewer :focus-visible { outline:3px solid white; outline-offset:2px }
+#details {
+  display:flex; flex-direction:column; overflow:auto; overflow-wrap:anywhere;
+  padding:2.25cqh 1.94cqw 6.29cqh max(12px,1.13cqw);
+  font-size:clamp(16px,min(1.94cqw,2.7cqh),24px); line-height:1.21;
+}
+.dialogBar { justify-content:space-between }
+.dialogBar strong, #details dt { color:#d9e9fc; font-weight:400 }
+#closeViewer { padding:7px; color:white; background:#2465b0; border-radius:50% }
+#closeViewer:hover { background:#034795 }
+#filename { font:inherit; font-weight:500; letter-spacing:normal; margin-top:2.47cqh }
+#details dl {
+  display:grid; gap:2.81cqh; margin:1.8cqh 0 20px; padding-top:4.61cqh;
+  background:url(/viewer-line.svg) top left no-repeat;
+}
+#details dd { margin:.56cqh 0 0; font-weight:500 }
+#viewer #mediaActions { margin-top:14px; gap:clamp(8px,1.21cqw,15px) }
+#viewer #mediaActions button, #download {
+  min-height:42px; padding:6px; border-radius:6px; color:white;
+  font-weight:500; font-size:clamp(16px,1.62cqw,20px);
+}
+#download { margin-top:auto; background:#176bff }
+#viewer #mediaActions button { flex:1; background:#7caaff }
+#viewer #mediaActions #trashMedia { background:#ff5d5d }
+#viewer #mediaActions button:hover, #download:hover { filter:brightness(.9) }
+@media(max-width:900px) and (orientation:portrait), (max-width:600px) {
+  #viewer[open] { grid-template-columns:100%; grid-template-rows:1fr min(54%,310px) }
+  #details { padding:12px 15px 18px }
+  #filename { margin-top:6px }
   #details dl { grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; margin:10px 0 16px; padding-top:12px }
-  #details dd { font-size:13px }
-  #position,#fullscreen { top:10px; font-size:12px; height:34px }
-  #next,#fullscreen { right:10px }
-  #previous,#position { left:10px }
+  #details dd { margin-top:2px }
+  #viewer #mediaActions { margin-top:8px }
+  #viewer:not(.immersive) #fullscreen { top:8px; right:8px; width:auto; padding:0 8px; font-size:13px; height:34px }
+  #next { right:10px }
+  #previous { left:10px }
   #stage .step { width:36px; height:36px }
 }
-#viewer.immersive { position:fixed; inset:0; margin:0; width:100%; height:100dvh; max-width:none; max-height:none; border-radius:0; grid-template-columns:100%; grid-template-rows:100% }
+#viewer.immersive { position:fixed; z-index:2; inset:0; margin:0; width:100%; height:100dvh; max-width:none; max-height:none; border-radius:0; grid-template-columns:100%; grid-template-rows:100% }
 .immersive #stage { background:black }
 .immersive :is(#details,#position) { display:none }
 .immersive #preview img { touch-action:pan-y pinch-zoom }

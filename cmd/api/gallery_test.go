@@ -15,7 +15,12 @@ import (
 
 func TestWebAssets(t *testing.T) {
 	handler := newHandler(nil, nil, config{})
-	for _, path := range []string{"/", "/app.js", "/style.css", "/landscape.svg", "/home.svg"} {
+	for _, path := range []string{
+		"/", "/app.js", "/style.css", "/landscape.svg", "/home.svg", "/media.css",
+		"/media-waves.svg", "/media-all.svg", "/media-photo.svg", "/media-video.svg",
+		"/media-trash.svg", "/media-filter.svg", "/InterVariable.woff2", "/Inter-LICENSE.txt",
+		"/media-back.svg", "/viewer-line.svg",
+	} {
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
 		if rec.Code != http.StatusOK || rec.Body.Len() == 0 {

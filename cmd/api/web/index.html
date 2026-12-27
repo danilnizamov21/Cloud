@@ -6,6 +6,7 @@
   <title>Медиатека · Family Cloud</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/media.css">
   <script defer src="/app.js"></script>
 </head>
 <body>
@@ -70,39 +71,60 @@
   <div id="notice" class="wrap" role="status" hidden></div>
   <main class="wrap" hidden>
     <a class="back homeBack" href="#home">← На главную</a>
-    <section id="drop">
-      <h1>Загрузите фото и видео</h1>
-      <p>Перетащите файлы сюда или выберите их на устройстве</p>
-      <input id="files" type="file" accept="image/*,video/*,.heic,.heif,.mov" multiple hidden>
-      <button id="choose" disabled><svg><use href="#upload"/></svg><span>Выбрать файлы</span></button>
-      <small id="limit"></small>
-    </section>
-    <section aria-label="Медиатека" class="library">
-      <div class="toolbar">
-        <h2>Медиатека</h2><span id="count"></span>
-        <label class="search"><svg><use href="#search"/></svg><input id="query" type="search" placeholder="Поиск по названию" aria-label="Поиск по названию"></label>
-        <div class="views">
-          <button data-view="grid" aria-label="Сетка" aria-pressed="true"><svg><use href="#grid"/></svg></button>
-          <button data-view="list" aria-label="Список" aria-pressed="false"><svg><use href="#list"/></svg></button>
-        </div>
-      </div>
-      <div class="filters">
+    <div class="mediaHeading">
+      <h1>Медиа</h1>
+      <a href="#home" title="На главную"><img src="/media-back.svg" alt="">Назад</a>
+    </div>
+    <div class="mediaMenu">
+      <section id="drop">
+        <h1>Загрузите фото и видео</h1>
+        <p>Перетащите файлы сюда или выберите их на устройстве</p>
+        <input id="files" type="file" accept="image/*,video/*,.heic,.heif,.mov" multiple hidden>
+        <button id="choose" disabled><svg><use href="#upload"/></svg><span>Выбрать файлы</span></button>
+        <small id="limit"></small>
+      </section>
+      <nav aria-label="Разделы медиатеки">
         <button data-type="" aria-pressed="true">Все</button>
-        <button data-type="image" aria-pressed="false"><svg><use href="#photo"/></svg>Фото</button>
-        <button data-type="video" aria-pressed="false"><svg><use href="#movie"/></svg>Видео</button>
-        <label class="sort"><svg><use href="#sort"/></svg>
-          <select id="sortBy" aria-label="Сортировка"><option value="new">Сначала новые</option><option value="old">Сначала старые</option><option value="name">По названию</option><option value="size">По размеру</option></select>
-          <svg><use href="#down"/></svg>
-        </label>
-      </div>
-      <div class="folderBar">
-        <button id="up" hidden>← Назад</button><strong id="place"></strong>
-        <label id="privateFilter" hidden><input type="checkbox" id="restrictedOnly"> Ограниченный доступ</label>
-        <button id="manageFolder" hidden>Настройки папки</button>
-        <button id="createFolder">+ Новая папка</button>
-        <button id="trash">Корзина</button>
-        <a id="adminLink" href="/admin" hidden>Участники</a>
-        <button id="reloadLibrary" title="Обновить медиатеку" aria-label="Обновить медиатеку"><svg><use href="#reload"/></svg></button>
+        <button data-type="image" aria-pressed="false">Фото</button>
+        <button data-type="video" aria-pressed="false">Видео</button>
+        <button data-type="trash" aria-pressed="false">Корзина</button>
+        <div class="mediaOrder">
+          <button id="mediaFilters" aria-controls="mediaOrderOptions" aria-expanded="false">Фильтры</button>
+          <div id="mediaOrderOptions" role="radiogroup" aria-label="По дате загрузки" hidden>
+            <label><input type="radio" name="mediaOrder" value="new" checked>Новые</label>
+            <label><input type="radio" name="mediaOrder" value="old">Старые</label>
+          </div>
+        </div>
+      </nav>
+    </div>
+    <section aria-label="Медиатека" class="library">
+      <div id="libraryTools">
+        <div class="toolbar">
+          <h2>Медиатека</h2><span id="count"></span>
+          <label class="search"><svg><use href="#search"/></svg><input id="query" type="search" placeholder="Поиск по названию" aria-label="Поиск по названию"></label>
+          <div class="views">
+            <button data-view="grid" aria-label="Сетка" aria-pressed="true"><svg><use href="#grid"/></svg></button>
+            <button data-view="list" aria-label="Список" aria-pressed="false"><svg><use href="#list"/></svg></button>
+          </div>
+        </div>
+        <div class="filters">
+          <button data-type="" aria-pressed="true">Все</button>
+          <button data-type="image" aria-pressed="false"><svg><use href="#photo"/></svg>Фото</button>
+          <button data-type="video" aria-pressed="false"><svg><use href="#movie"/></svg>Видео</button>
+          <label class="sort"><svg><use href="#sort"/></svg>
+            <select id="sortBy" aria-label="Сортировка"><option value="new">Сначала новые</option><option value="old">Сначала старые</option><option value="name">По названию</option><option value="size">По размеру</option></select>
+            <svg><use href="#down"/></svg>
+          </label>
+        </div>
+        <div class="folderBar">
+          <button id="up" hidden>← Назад</button><strong id="place"></strong>
+          <label id="privateFilter" hidden><input type="checkbox" id="restrictedOnly"> Ограниченный доступ</label>
+          <button id="manageFolder" hidden>Настройки папки</button>
+          <button id="createFolder">+ Новая папка</button>
+          <button id="trash">Корзина</button>
+          <a id="adminLink" href="/admin" hidden>Участники</a>
+          <button id="reloadLibrary" title="Обновить медиатеку" aria-label="Обновить медиатеку"><svg><use href="#reload"/></svg></button>
+        </div>
       </div>
       <div id="folders"></div>
       <div id="gallery"></div>
@@ -134,7 +156,7 @@
     </section>
   </main>
   <dialog id="viewer" aria-label="Просмотр файла">
-    <div id="stage">
+    <div id="stage" tabindex="-1" autofocus>
       <div id="preview"></div>
       <span id="position" aria-live="polite"></span>
       <button id="previous" class="step" aria-label="Предыдущее" title="Предыдущее (←)">
@@ -145,12 +167,12 @@
       </button>
       <button id="fullscreen" aria-pressed="false">
         <svg viewBox="0 0 24 24"><path d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6"/></svg>
-        <span>Во весь экран</span>
+        <span>Открыть в полном экране</span>
       </button>
     </div>
     <aside id="details">
       <div class="dialogBar"><strong>Сведения</strong>
-        <button id="closeViewer" aria-label="Закрыть" title="Закрыть (Esc)" autofocus><svg><use href="#close"/></svg></button>
+        <button id="closeViewer" aria-label="Закрыть" title="Закрыть (Esc)"><svg><use href="#close"/></svg></button>
       </div>
       <h2 id="filename" aria-live="polite"></h2>
       <dl>
@@ -159,7 +181,7 @@
         <div><dt>Дата съёмки</dt><dd><time id="takenAt"></time></dd></div>
         <div><dt>Дата загрузки</dt><dd><time id="uploadedAt"></time></dd></div>
       </dl>
-      <a id="download" class="primary" download>Скачать оригинал</a>
+      <a id="download" class="primary" download>Скачать</a>
       <div class="actions" id="mediaActions" hidden></div>
     </aside>
   </dialog>
