@@ -262,9 +262,6 @@ a { color: var(--accent); text-decoration: none }
 .fields :is(input,select,textarea) { font:inherit; width:100%; min-width:0; padding:11px; border:1px solid #d6daea; border-radius:10px; color:inherit; text-align:left }
 .fields select { appearance:auto }
 .fields small { font-size:13px; color:var(--muted) }
-#policyField { padding:13px; border-radius:13px; background:#f3f1ff }
-#policyField select { background:white }
-#policyHint { color:#575479; font-weight:400 }
 .warning { color:#a43844 }
 .warning:empty { display:none }
 .primary,.actions .primary { color:white; background:var(--accent); padding:11px 17px; font-weight:600 }
@@ -290,15 +287,47 @@ summary { cursor:pointer }
   .actions button { font-size:13px; padding:8px }
 }
 
-#policyField { display:grid; gap:8px; min-width:0; font-size:14px }
-#uploaderPicker { min-width:0; border:1px solid #d6daea; border-radius:10px; background:white }
-#selection { padding:10px 12px; overflow-wrap:anywhere; color:#5545c4; font-weight:500 }
-#userSearch { width:calc(100% - 20px); margin:0 10px 6px; padding:8px 10px; background:#f9fafe }
-#userChoices { max-height:160px; overflow:auto; padding:0 6px 6px }
-#userChoices label { display:flex; align-items:center; gap:10px; cursor:pointer; padding:9px; border-radius:8px; overflow-wrap:anywhere }
-#userChoices label:hover { background:#f3f1ff }
-#userChoices input { width:17px; height:17px; flex:none; margin:0; accent-color:var(--accent) }
-#userStatus:not(:empty) { display:block; padding:0 12px 12px }
+/* Общее окно доступа к файлу и настроек папки. */
+#editor {
+  --accent: #176bff; --muted: #41618c; --inset: 26px;
+  width: min(460px,94vw); padding: var(--inset); color: #193e72;
+  background: #eef6ff; border: 1px solid white; border-radius: 24px;
+  font-family: "Inter Media", system-ui, sans-serif;
+}
+#editor::backdrop { background: #092d644d; backdrop-filter: blur(5px) }
+#editorTitle {
+  color: white; background: #6eaafa; font-weight: 500; font-size: 24px;
+  margin: calc(-1 * var(--inset)) calc(-1 * var(--inset)) 4px;
+  padding: 16px var(--inset); letter-spacing: normal;
+}
+#editor :is(input,select) { border-color: #c1d9fa }
+#editor :focus-visible { outline-color: #64a7ff }
+#cancelEdit { color: #155bbb; background: #daeaff }
+#editor #cancelEdit:hover { background: #c3ddff }
+#editor #saveEdit:hover { background: #044ccf }
+#viewField, #policyField {
+  display: grid; gap: 8px; min-width: 0; font-size: 14px;
+  background: #dcecff; border-radius: 13px; padding: 13px;
+}
+#policyField select, #modeField select { background: white }
+.memberPicker { min-width: 0; border: 1px solid #c1d9fa; border-radius: 10px; background: white }
+.memberPicker summary { padding: 11px 12px; overflow-wrap: anywhere; color: #155bbb; font-weight: 500 }
+.memberPicker input[type=search] { width: calc(100% - 20px); margin: 0 10px 6px; padding: 8px 10px; background: #f4f9ff }
+.memberPicker [role=group] { max-height: 160px; overflow: auto; padding: 0 6px 6px }
+.memberPicker label {
+  display: flex; align-items: center; gap: 10px; cursor: pointer; padding: 10px;
+  border-radius: 8px; overflow-wrap: anywhere;
+}
+.memberPicker label:hover { background: #eef6ff }
+.memberPicker label:has(:checked) { background: #dcecff; color: #155bbb }
+.memberPicker input[type=checkbox] { width: 18px; height: 18px; flex: none; margin: 0; accent-color: var(--accent) }
+.memberPicker [role=status]:not(:empty) { display: block; padding: 0 12px 12px }
+@media (max-width: 540px) {
+  #editor { --inset: 18px }
+  #editorTitle { padding-block: 14px; font-size: 21px }
+  #editor .actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px }
+  #editor #remove { grid-column: 1/-1; margin: 0 }
+}
 
 /* Главная. Все размеры внутри сетки привязаны к ширине макета 1004 px. */
 body:has(#home:not([hidden])) { background:#719bd2 url(/home.svg) center / 100% 100% fixed no-repeat }

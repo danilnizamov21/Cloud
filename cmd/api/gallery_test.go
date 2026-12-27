@@ -19,7 +19,7 @@ func TestWebAssets(t *testing.T) {
 		"/", "/app.js", "/style.css", "/landscape.svg", "/home.svg", "/media.css",
 		"/media-waves.svg", "/media-all.svg", "/media-photo.svg", "/media-video.svg",
 		"/media-trash.svg", "/media-filter.svg", "/InterVariable.woff2", "/Inter-LICENSE.txt",
-		"/media-back.svg", "/viewer-line.svg",
+		"/media-back.svg", "/viewer-line.svg", "/folders.css",
 	} {
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))

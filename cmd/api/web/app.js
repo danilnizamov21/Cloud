@@ -16,6 +16,7 @@ const mediaFilters = $('#mediaFilters');
 const mediaOrder = $('.mediaOrder');
 const mediaOrderOptions = $('#mediaOrderOptions');
 const cards = new WeakMap();
+const folderTiles = new WeakMap();
 let items = [];
 let folders = [];
 let current = null;
@@ -38,6 +39,14 @@ const form = $('#accountForm');
 const authError = $('#authError');
 const submit = $('#submitAccount');
 let registering = false;
+
+function usesMediaLayout(route = section) {
+  return route === 'media' || route === 'folders';
+}
+
+function currentOrder() {
+  return usesMediaLayout() ? $('#mediaOrderOptions input:checked').value : sortBy.value;
+}
 
 function switchMode(register) {
   registering = register;
@@ -130,9 +139,9 @@ function size(bytes) {
   return (bytes / (1024 ** scale)).toLocaleString('ru', { maximumFractionDigits: 1 }) + ' ' + ['Б','КБ','МБ','ГБ'][scale];
 }
 
-function count(n) {
-  const form = new Intl.PluralRules('ru').select(n);
-  return n + ' ' + ({ one:'файл', few:'файла', many:'файлов' })[form];
+const plural = new Intl.PluralRules('ru');
+function count(n, forms = {one:'файл', few:'файла', many:'файлов'}) {
+  return n + ' ' + forms[plural.select(n)];
 }
 
 let noticeTimer;
@@ -141,7 +150,7 @@ function message(text, error = false) {
   notice.hidden = !text;
   notice.classList.toggle('error', error);
   notice.textContent = text;
-  if (section === 'media' && text && !error) {
+  if (usesMediaLayout() && text && !error) {
     noticeTimer = setTimeout(() => { notice.hidden = true; }, 4500);
   }
 }
@@ -158,7 +167,7 @@ function mediaElement(item, full) {
     el.loading = full ? 'eager' : 'lazy';
   }
   const url = fileURL(item);
-  const preview = !full && !video && (section === 'media' || section === 'home');
+  const preview = !full && !video && (usesMediaLayout() || section === 'home');
   const previewURL = preview ? fileURL(item, true) : '';
   el.onerror = () => {
     if (preview && el.getAttribute('src') === previewURL) {
@@ -188,7 +197,7 @@ function displayTime(selector, value) {
   el.dateTime = value;
   const date = new Date(value);
   el.title = dateFormat.format(date);
-  el.textContent = section === 'media' ? panelDate.format(date) : el.title;
+  el.textContent = usesMediaLayout() ? panelDate.format(date) : el.title;
 }
 
 function updateNavigation() {
@@ -231,7 +240,7 @@ function show(item) {
   fullscreen.hidden = item.type !== 'image' && !viewer.classList.contains('immersive');
   updateNavigation();
   if (viewer.open) return;
-  if (section === 'media') {
+  if (usesMediaLayout()) {
     setMediaFiltersOpen(false);
     mediaBack.title = 'К списку медиа';
     viewer.show();
@@ -309,7 +318,7 @@ mediaBack.onclick = e => {
 // На границе списка нажатая кнопка отключается и браузер переводит фокус на body.
 document.addEventListener('keydown', e => {
   if (!viewer.open || editor.open || !mediaOrderOptions.hidden || e.altKey || e.ctrlKey || e.metaKey) return;
-  if (e.key === 'Escape' && section === 'media') {
+  if (e.key === 'Escape' && usesMediaLayout()) {
     e.preventDefault();
     if (viewer.classList.contains('immersive')) leaveFullscreen();
     else viewer.close();
@@ -329,8 +338,8 @@ viewer.oncancel = e => {
 };
 viewer.onclose = () => {
   if (viewer.open) return;
-  mediaBack.title = 'На главную';
-  if (section === 'media' && !editor.open) {
+  mediaBack.title = current ? 'На уровень выше' : 'На главную';
+  if (usesMediaLayout() && !editor.open) {
     const item = displayed.find(m => m.id === viewing);
     cards.get(item)?.focus({preventScroll:true});
   }
@@ -374,7 +383,7 @@ async function loadFolderMedia(state) {
   $('#more').textContent = 'Загружаем…';
   $('#pageStatus').textContent = '';
   try {
-    const batchSize = filter || query.value.trim() || sortBy.value !== 'new' ? 100 : 24;
+    const batchSize = filter || currentOrder() !== 'new' ? 100 : 24;
     const url = resourceURL(state.folder, true) + '/media?limit=' + batchSize + '&offset=' + state.offset;
     const res = await fetch(url);
     if (page !== state) return;
@@ -404,12 +413,12 @@ async function loadFolderMedia(state) {
 
 $('#more').onclick = () => loadFolderMedia(page);
 
-function folderContents(folder, source, term) {
+function folderContents(folder, source) {
   if (page?.folder !== folder) {
     page = {folder, metadata:new Map(source.map(m => [m.id,m])), files:new Map(), offset:0, more:true};
   }
-  // Поиск и нестандартная сортировка должны учитывать всю папку.
-  const needAll = filter || term || sortBy.value !== 'new';
+  // Фильтрация и сортировка должны учитывать всю папку.
+  const needAll = filter || currentOrder() !== 'new';
   if (page.more && !page.error && (!page.offset || needAll)) loadFolderMedia(page);
   return [...page.files.values()];
 }
@@ -444,7 +453,7 @@ function homePhoto(item) {
   return button;
 }
 
-function homeFolder(folder) {
+function folderLink(folder) {
   const link = document.createElement('a');
   link.href = '#folders/' + encodeURIComponent(folder.id);
   link.title = folder.name;
@@ -469,15 +478,95 @@ function renderHome() {
   }));
   $('#homePhotos').replaceChildren(...homePhotos.values());
   homeFolderIDs = dirs.map(f => f.id);
-  $('#homeFolders').replaceChildren(...dirs.map(homeFolder));
+  $('#homeFolders').replaceChildren(...dirs.map(folderLink));
   $('.homeMedia .homeEmpty').hidden = displayed.length > 0;
   $('.homeDirs .homeEmpty').hidden = dirs.length > 0;
 }
 
+function updateHeading(folder) {
+  const heading = $('.mediaHeading h1');
+  heading.textContent = section === 'folders' ? 'Папки' : 'Медиа';
+  if (folder) {
+    const root = document.createElement('a');
+    root.href = '#folders';
+    root.textContent = 'Папки';
+    const name = document.createElement('span');
+    name.textContent = name.title = folder.name;
+    heading.replaceChildren(root, name);
+  }
+  mediaBack.href = !folder ? '#home' : folder.parent_id ? '#folders/' + encodeURIComponent(folder.parent_id) : '#folders';
+  if (!viewer.open) mediaBack.title = folder ? 'На уровень выше' : 'На главную';
+}
+
+function isShared(folder) {
+  return folder.owner_id !== userID || folder.upload_policy !== 'owner';
+}
+
+function folderTile(folder, summary) {
+  if (folderTiles.has(folder)) return folderTiles.get(folder);
+  const tile = document.createElement('div');
+  const link = folderLink(folder);
+  const art = link.querySelector('.folderArt');
+  if (summary.cover) {
+    const cover = document.createElement('img');
+    cover.alt = '';
+    cover.loading = 'lazy';
+    cover.onerror = () => cover.remove();
+    cover.src = fileURL(summary.cover, true);
+    art.append(cover);
+  }
+  const meta = document.createElement('small');
+  const details = [];
+  if (summary.dirs) details.push(count(summary.dirs, {one:'папка', few:'папки', many:'папок'}));
+  if (summary.files) details.push(count(summary.files));
+  meta.textContent = details.join(' · ') || 'Пусто';
+  const shared = isShared(folder);
+  if (shared || folder.visibility === 'restricted') {
+    const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    const use = document.createElementNS(icon.namespaceURI, 'use');
+    use.setAttribute('href', shared ? '#people' : '#lock');
+    icon.setAttribute('role', 'img');
+    icon.setAttribute('aria-label', shared ? 'Общая папка' : 'Ограниченный доступ');
+    icon.append(use);
+    art.append(icon);
+  }
+  link.append(meta);
+  tile.append(link);
+  if (folder.owner_id === userID) {
+    const settings = document.createElement('button');
+    settings.textContent = '•••';
+    settings.title = 'Настройки папки';
+    settings.setAttribute('aria-label', 'Настроить ' + folder.name);
+    settings.onclick = () => editResource(folder, true);
+    tile.append(settings);
+  }
+  folderTiles.set(folder, tile);
+  return tile;
+}
+
+function renderFolderTiles(visible) {
+  // Для обложек и счётчиков используем только уже доступные пользователю объекты.
+  const summaries = new Map(visible.map(f => [f.id, {dirs:0, files:0}]));
+  for (const f of folders) {
+    const parent = summaries.get(f.parent_id);
+    if (parent) parent.dirs++;
+  }
+  for (const item of items) {
+    const parent = summaries.get(item.folder_id);
+    if (!parent) continue;
+    parent.files++;
+    if (!parent.cover && item.type === 'image') parent.cover = item;
+  }
+  const direction = currentOrder() === 'old' ? 1 : -1;
+  visible.sort((a,b) => direction * (Date.parse(a.created_at) - Date.parse(b.created_at)));
+  listFolders.replaceChildren(...visible.map(f => folderTile(f, summaries.get(f.id))));
+}
+
 function render() {
   const home = section === 'home';
-  const media = section === 'media';
-  $('main').classList.toggle('mediaScreen', media);
+  const folderScreen = section === 'folders';
+  $('main').classList.toggle('mediaScreen', usesMediaLayout());
+  $('main').classList.toggle('folderScreen', folderScreen);
   $('main').classList.toggle('trashTab', trash);
   $('#home').hidden = !home;
   $('main').hidden = home;
@@ -489,19 +578,23 @@ function render() {
   const onlyRestricted = personal && $('#restrictedOnly').checked;
   const mine = item => item.owner_id === userID && (!onlyRestricted || item.visibility === 'restricted');
   $('#privateFilter').hidden = !personal;
-  const term = media ? '' : query.value.trim().toLowerCase();
+  const term = personal ? query.value.trim().toLowerCase() : '';
   const folder = folders.find(f => f.id === current);
   if (!folder) current = null;
   const shared = folder && folder.upload_policy !== 'owner';
   const owner = folder?.owner_id === userID;
-  const folderList = section === 'folders' && !folder;
+  const folderList = folderScreen && !folder;
+  updateHeading(folder);
+  $('.mediaMenu nav').setAttribute('aria-label', folderList ? 'Разделы папок' : 'Разделы медиатеки');
+  mediaOrderOptions.setAttribute('aria-label', folderList ? 'По дате создания' : 'По дате загрузки');
+  for (const btn of document.querySelectorAll('.mediaMenu [data-type]')) {
+    const type = btn.dataset.type;
+    btn.hidden = folderList ? type === 'image' || type === 'video' : type === 'mine' || type === 'shared';
+  }
   for (const btn of document.querySelectorAll('[data-type]')) {
     btn.setAttribute('aria-pressed', btn.dataset.type === (trash ? 'trash' : filter));
   }
-  $('#libraryTools').hidden = media;
-  $('#choose span').textContent = media ? 'Добавить' : 'Выбрать файлы';
-  $('.toolbar h2').textContent = personal ? 'Личное' : folderList ? 'Папки' : 'Медиатека';
-  $('.filters').hidden = folderList;
+  $('#libraryTools').hidden = usesMediaLayout();
   const writable = section === 'media' || folder?.can_upload;
   drop.hidden = !writable;
   $('#createFolder').hidden = section !== 'folders' || (!!folder && !owner);
@@ -511,19 +604,20 @@ function render() {
   $('#drop h1').textContent = folder ? 'Загрузка в «' + folder.name + '»' : 'Загрузите фото и видео';
   $('#drop p').textContent = shared ? 'Добавляйте фото и видео в формате JPEG, PNG, WebP, HEIC, MP4, MOV или WebM.' :
     'Перетащите файлы сюда или выберите их на устройстве';
-  $('#up').hidden = !folder;
-  $('#place').textContent = folder?.name || '';
   const visibleFolders = folders.filter(f => {
     if (!f.name.toLowerCase().includes(term)) return false;
     if (personal) return mine(f);
-    return trash || (section === 'folders' && ((!current && term) || f.parent_id === current));
+    if (folderList && filter === 'mine') return f.owner_id === userID;
+    if (folderList && filter === 'shared') return isShared(f);
+    return trash || (folderScreen && !filter && f.parent_id === current);
   });
-  listFolders.replaceChildren(...visibleFolders.map(folderCard));
+  if (folderScreen) renderFolderTiles(visibleFolders);
+  else listFolders.replaceChildren(...visibleFolders.map(folderCard));
   let source = items;
   if (folderList) source = [];
   else if (personal) source = items.filter(mine);
   else if (folder) source = items.filter(m => m.folder_id === current);
-  if (folder && !trash) source = folderContents(folder, source, term);
+  if (folder) source = folderContents(folder, source);
   else page = null;
   const pending = page?.more;
   $('#pagination').hidden = !pending;
@@ -533,7 +627,7 @@ function render() {
     $('#more').textContent = page.error ? 'Повторить' : 'Показать ещё';
   }
   const shown = source.filter(m => (!filter || filter === m.type) && m.name.toLowerCase().includes(term));
-  const order = media ? $('#mediaOrderOptions input:checked').value : sortBy.value;
+  const order = currentOrder();
   if (order === 'old') shown.reverse();
   if (order === 'size') shown.sort((a,b) => b.size - a.size);
   if (order === 'name') shown.sort((a,b) => a.name.localeCompare(b.name, 'ru', { numeric:true }));
@@ -545,17 +639,25 @@ function render() {
     if (displayed.some(m => m.id === viewing)) updateNavigation();
     else viewer.close();
   }
-  $('#empty').hidden = pending || shown.length + visibleFolders.length > 0;
-  $('#empty h3').textContent = term || filter ? 'Ничего не найдено' : trash ? 'Корзина пуста' : current ? 'Папка пуста' :
-    folderList ? 'Папок пока нет' : personal ? 'Нет личных файлов' : 'В медиатеке пока пусто';
+  $('#empty').hidden = (section === 'media' && !trash) || pending || shown.length + visibleFolders.length > 0;
+  if ($('#empty').hidden) return;
+  if (folderScreen) {
+    $('#empty h3').textContent = filter === 'shared' ? 'Общих папок пока нет' :
+      filter === 'mine' ? 'У вас пока нет папок' : folderList ? 'Папок пока нет' :
+      filter === 'video' ? 'В папке нет видео' : filter === 'image' ? 'В папке нет фото' : 'Папка пуста';
+    $('#empty p').textContent = folderList ? (filter === 'shared' ? 'Здесь появятся папки для совместной загрузки и папки других участников.' :
+      'Нажмите «Новая папка», чтобы создать первую папку.') : writable ? 'Добавьте фото или видео в эту папку.' : '';
+    return;
+  }
+  $('#empty h3').textContent = term || filter ? 'Ничего не найдено' : trash ? 'Корзина пуста' : 'Нет личных файлов';
   $('#empty p').textContent = term || filter ? 'Измените запрос или выберите другой фильтр.' :
     trash ? 'Здесь появятся удалённые фото, видео и папки.' :
-    folderList ? 'Создайте первую папку.' : onlyRestricted ? 'Снимите фильтр ограниченного доступа.' :
-    personal || writable ? 'Здесь появятся ваши фото и видео.' : '';
+    onlyRestricted ? 'Снимите фильтр ограниченного доступа.' : 'Здесь появятся ваши фото и видео.';
 }
 
 async function select(type) {
-  if (section === 'media') viewer.close();
+  if (usesMediaLayout()) viewer.close();
+  if (section === 'folders' && type === 'trash') return openTrash();
   library.scrollTop = 0;
   // При быстром переключении новый запрос должен заменить ещё не завершённый.
   if (trash !== (type === 'trash') || requestedTrash !== trash) {
@@ -621,20 +723,21 @@ async function refresh(tab) {
   const [data, directory] = await Promise.all([res.json(), dirs.json()]);
   if (request !== requestIndex) return;
   if (route === 'trash') history.replaceState(null, '', '#media');
-  if (section !== target) {
-    // В медиатеке диалог занимает место сетки. В остальных разделах он модальный.
-    if (target === 'media') $('main').append(viewer);
-    else if (section === 'media') document.body.append(viewer);
+  const nextFolder = target === 'folders' && folderID ?
+    directory.find(f => encodeURIComponent(f.id) === folderID)?.id || null : null;
+  if (section !== target || current !== nextFolder) {
+    if (usesMediaLayout(target) !== usesMediaLayout()) {
+      (usesMediaLayout(target) ? $('main') : document.body).append(viewer);
+    }
     setMediaFiltersOpen(false);
     library.scrollTop = 0;
-    gallery.classList.toggle('list', target !== 'media' && $('[data-view="list"]').getAttribute('aria-pressed') === 'true');
+    gallery.classList.toggle('list', !usesMediaLayout(target) && $('[data-view="list"]').getAttribute('aria-pressed') === 'true');
   }
   section = target;
   trash = showTrash;
   filter = trash ? '' : (tab ?? filter);
   folders = directory;
-  current = section === 'folders' && folderID ?
-    folders.find(f => encodeURIComponent(f.id) === folderID)?.id || null : null;
+  current = nextFolder;
   if (userID !== data.user_id) {
     homePhotos.clear();
     homeFolderIDs = [];
@@ -745,18 +848,18 @@ files.onchange = () => {
   files.value = '';
 };
 $('main').ondragover = e => {
-  if (drop.hidden || (section !== 'media' && !drop.contains(e.target))) return;
+  if (drop.hidden || (!usesMediaLayout() && !drop.contains(e.target))) return;
   e.preventDefault();
   if (!choose.disabled) drop.classList.add('over');
 };
 $('main').ondragleave = e => {
-  const zone = section === 'media' ? e.currentTarget : drop;
+  const zone = usesMediaLayout() ? e.currentTarget : drop;
   if (!zone.contains(e.relatedTarget)) drop.classList.remove('over');
 };
 $('main').ondrop = e => {
   e.preventDefault();
   drop.classList.remove('over');
-  if (section !== 'media' && !drop.contains(e.target)) return;
+  if (!usesMediaLayout() && !drop.contains(e.target)) return;
   upload([...e.dataTransfer.files]);
 };
 
@@ -813,13 +916,13 @@ function folderCard(folder) {
   return row;
 }
 
-$('#up').onclick = () => navigate(folders.find(f => f.id === current)?.parent_id || null);
 $('#avatar').onclick = () => window.prompt('Ваш ID для доступа к файлам',userID);
-$('#trash').onclick = () => {
+$('#trash').onclick = openTrash;
+function openTrash() {
   if (busy) return;
   history.pushState(null, '', '#media');
   openSection('trash');
-};
+}
 
 async function change(url, method, body) {
   const res = await fetch(url, {method,headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
@@ -835,7 +938,7 @@ async function change(url, method, body) {
       throw new Error('Внутри есть чужие файлы или папки. Только владельцы могут их убрать.');
     }
     const reasons = {
-      400:'Проверьте название и ID участников.',
+      400:'Проверьте настройки и выбранных участников.',
       403:'Изменять объект может только владелец.',
       404:'Объект не найден.',
       409:'Сначала восстановите родительскую папку или обновите страницу.'
@@ -854,6 +957,10 @@ async function move(item, isFolder) {
     await change(resourceURL(item,isFolder) + (trash ? '/restore' : ''), trash ? 'POST' : 'DELETE');
     viewer.close();
     editor.close();
+    if (isFolder && current === item.id) {
+      history.replaceState(null, '', mediaBack.hash);
+      filter = '';
+    }
     await refresh();
     message(trash ? 'Восстановлено' : 'Перемещено в корзину');
   } catch (e) {
@@ -867,27 +974,31 @@ async function move(item, isFolder) {
 
 $('#createFolder').onclick = () => editResource(null,true);
 $('#cancelEdit').onclick = () => editor.close();
-edit.elements.visibility.onchange = () => {
-  $('#idsField').hidden = edit.elements.visibility.value === 'all';
-};
 
-// Выбранные ID сохраняются независимо от фильтра поиска и состояния списка.
-function uploaderPicker(initial) {
+async function loadMembers() {
+  const res = await fetch('/api/v1/users');
+  if (res.status === 401) promptLogin('Войдите снова.');
+  if (!res.ok) throw new Error('Не удалось загрузить список участников.');
+  return (await res.json()).filter(u => u.id !== userID)
+    .sort((a,b) => a.display_name.localeCompare(b.display_name, 'ru'));
+}
+
+// Списки просмотра и загрузки используют один справочник, но независимый выбор.
+function memberPicker(picker, initial, getMembers) {
   const selected = new Set(initial);
-  const picker = $('#uploaderPicker');
-  const search = $('#userSearch');
-  const choices = $('#userChoices');
-  const status = $('#userStatus');
-  const policy = edit.elements.upload_policy;
+  picker.open = false;
+  picker.replaceChildren($('#memberPicker').content.cloneNode(true));
+  const selection = picker.querySelector('summary');
+  const search = picker.querySelector('input');
+  const choices = picker.querySelector('[role=group]');
+  const status = picker.querySelector('[role=status]');
+  choices.setAttribute('aria-label', picker.getAttribute('aria-label'));
   let users;
   let loading = false;
-  picker.open = false;
-  search.value = '';
-  choices.replaceChildren();
 
   function summary() {
     const names = (users || []).filter(u => selected.has(u.id)).map(u => u.display_name);
-    $('#selection').textContent = names.length ? names.join(', ') : 'Выбрать участников';
+    selection.textContent = names.length ? names.join(', ') : 'Выбрать участников';
   }
   function draw() {
     const term = search.value.trim().toLocaleLowerCase('ru');
@@ -917,16 +1028,11 @@ function uploaderPicker(initial) {
     search.disabled = true;
     status.textContent = 'Загружаем список…';
     try {
-      const res = await fetch('/api/v1/users');
-      if (res.status === 401) return promptLogin('Войдите снова.');
-      if (!res.ok) throw new Error();
-      users = (await res.json()).filter(u => u.id !== userID)
-        .sort((a,b) => a.display_name.localeCompare(b.display_name, 'ru'));
-      if (search.oninput !== draw) return;
+      users = await getMembers();
       search.disabled = false;
       draw();
     } catch {
-      if (search.oninput === draw) status.textContent = 'Не удалось загрузить список. Закройте и откройте его снова.';
+      status.textContent = 'Не удалось загрузить список. Закройте и откройте его снова.';
     } finally {
       loading = false;
     }
@@ -934,41 +1040,50 @@ function uploaderPicker(initial) {
   search.oninput = draw;
   search.onkeydown = e => { if (e.key === 'Enter') e.preventDefault(); };
   picker.ontoggle = () => { if (picker.open) load(); };
-  policy.onchange = () => {
-    picker.hidden = policy.value !== 'selected';
-    $('#policyHint').textContent = {
-      owner:'Добавлять файлы можете только вы.',
-      members:'Добавлять фото и видео смогут все, кто видит папку.',
-      selected:'Выбранные смогут смотреть и добавлять файлы. При удалении из списка просмотр сохранится. Если список пуст, загружать можете только вы.'
-    }[policy.value];
-    if (!picker.hidden) load();
-  };
   summary();
-  policy.onchange();
-  return selected;
+  return {load, ids: () => [...selected].sort()};
 }
 
 function editResource(item,isFolder) {
   const name = edit.elements.title;
   const visibility = edit.elements.visibility;
-  const ids = edit.elements.ids;
   const policy = edit.elements.upload_policy;
+  let members;
+  function getMembers() {
+    return members ??= loadMembers().catch(err => {
+      members = null;
+      throw err;
+    });
+  }
+  const viewers = memberPicker($('#viewerPicker'), item?.allowed_user_ids, getMembers);
+  const uploaders = memberPicker($('#uploaderPicker'), item?.upload_user_ids, getMembers);
   $('#editorTitle').textContent = !item ? 'Новая папка' : isFolder ? 'Настройки папки' : 'Доступ к файлу';
   $('#nameField').hidden = name.disabled = !isFolder;
   name.value = item?.name || '';
   $('#policyField').hidden = policy.disabled = !isFolder;
   policy.value = item?.upload_policy || 'owner';
-  const selected = uploaderPicker(item?.upload_user_ids || []);
+  policy.onchange = () => {
+    $('#uploaderPicker').hidden = policy.value !== 'selected';
+    $('#policyHint').textContent = {
+      owner:'Добавлять файлы можете только вы.',
+      members:'Добавлять фото и видео смогут все, кто видит папку.',
+      selected:'Выбранные смогут смотреть и добавлять файлы. При удалении из списка просмотр сохранится. Если список пуст, загружать можете только вы.'
+    }[policy.value];
+    if (policy.value === 'selected') uploaders.load();
+  };
+  policy.onchange();
   visibility.value = item?.visibility || 'all';
   const nested = isFolder ? (item ? item.parent_id : current) : item.folder_id;
   visibility.options[0].textContent = !nested ? 'Всем в семье' :
     isFolder ? 'Всем, кто видит родительскую папку' : 'Всем, кто видит папку';
-  let initial = (item?.allowed_user_ids || []).join(', ');
-  ids.value = initial;
   $('#hint').textContent = isFolder ?
-    'Укажите, кто может смотреть файлы. Выбранные для загрузки получат доступ автоматически. Свой ID можно узнать по нажатию на аватар.' :
-    item.folder_id ? 'Доступ к папке обязателен. Пустое поле даёт доступ участникам из списка папки.' :
-    'Оставьте поле пустым для доступа только владельцу. Свой ID можно узнать по нажатию на аватар.';
+    'Участники, которым вы разрешите загрузку, также получат доступ к просмотру.' :
+    item.folder_id ? 'Для просмотра нужен доступ к папке. Если никого не выбрать, действует список участников папки.' :
+    'Если никого не выбрать, файл будете видеть только вы.';
+  visibility.onchange = () => {
+    $('#viewField').hidden = visibility.value !== 'restricted';
+    if (visibility.value === 'restricted') viewers.load();
+  };
   visibility.onchange();
   $('#remove').hidden = !item || !isFolder;
   $('#remove').textContent = 'В корзину';
@@ -980,13 +1095,14 @@ function editResource(item,isFolder) {
     $('#editError').textContent = '';
     let changed = false;
     const nextPolicy = policy.value;
-    const uploadIDs = nextPolicy === 'selected' ? [...selected].sort() : [];
+    const uploadIDs = nextPolicy === 'selected' ? uploaders.ids() : [];
     const upload = {upload_policy:nextPolicy, upload_user_ids:uploadIDs};
-    const sharing = {visibility:visibility.value, allowed_user_ids:ids.value.split(/[,\s]+/).filter(Boolean)};
+    const sharing = {visibility:visibility.value, allowed_user_ids:visibility.value === 'restricted' ? viewers.ids() : []};
     try {
       if (!item) {
         await change(folderURL,'POST',{name:name.value, parent_id:current, ...upload, ...sharing});
         query.value = '';
+        filter = '';
       } else {
         const url = resourceURL(item,isFolder);
         const changePolicy = isFolder && (item.upload_policy !== nextPolicy ||
@@ -997,24 +1113,25 @@ function editResource(item,isFolder) {
           changed = true;
         };
         // Сначала ограничиваем загрузку, расширяем её только после обновления доступа.
-        const changeAccess = item.visibility !== sharing.visibility || initial !== ids.value;
+        const changeAccess = item.visibility !== sharing.visibility ||
+          JSON.stringify([...(item.allowed_user_ids || [])].sort()) !== JSON.stringify(sharing.allowed_user_ids);
         if (changeAccess && item.upload_policy === 'selected' && nextPolicy === 'members' && sharing.visibility === 'restricted') {
           // Старый список загрузки иначе автоматически получит просмотр при изменении доступа.
           await savePolicy({upload_policy:'owner', upload_user_ids:[]});
         }
         if (changePolicy && nextPolicy !== 'members') await savePolicy();
         if (changeAccess) {
-          const submittedIDs = ids.value;
           await change(url + '/visibility','PATCH',sharing);
-          initial = submittedIDs;
-          item.visibility = sharing.visibility;
-          item.allowed_user_ids = sharing.visibility === 'all' ? [] : sharing.allowed_user_ids;
+          Object.assign(item, sharing);
           changed = true;
         }
         if (changePolicy && nextPolicy === 'members') await savePolicy();
         if (isFolder && name.value !== item.name) await change(url,'PATCH',{name:name.value});
       }
-      await refresh();
+      // Повторная загрузка страниц папки закрывает открытый снимок.
+      // Для файла права уже обновлены, меняется только фильтр в «Личном».
+      if (isFolder) await refresh();
+      else if (section === 'personal') render();
       editor.close();
       message('');
     } catch (err) {

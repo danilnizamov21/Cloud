@@ -7,10 +7,13 @@
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="/style.css">
   <link rel="stylesheet" href="/media.css">
+  <link rel="stylesheet" href="/folders.css">
   <script defer src="/app.js"></script>
 </head>
 <body>
   <svg class="icons" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="person" viewBox="0 0 24 24"><circle cx="12" cy="7" r="4"/><path d="M4 21v-1a7 7 0 0 1 7-7h2a7 7 0 0 1 7 7v1"/></symbol>
+    <symbol id="lock" viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="12" rx="3"/><path d="M7 10V7a5 5 0 0 1 10 0v3M12 15v2"/></symbol>
     <symbol id="upload" viewBox="0 0 24 24"><path d="M12 16V3m-5 5 5-5 5 5M4 14v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></symbol>
     <symbol id="grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></symbol>
     <symbol id="list" viewBox="0 0 24 24"><path d="M8 5h13M8 12h13M8 19h13M3 5h.2M3 12h.2M3 19h.2"/></symbol>
@@ -73,18 +76,22 @@
     <a class="back homeBack" href="#home">← На главную</a>
     <div class="mediaHeading">
       <h1>Медиа</h1>
+      <button id="manageFolder" aria-label="Настройки папки" title="Настройки папки" hidden>•••</button>
       <a href="#home" title="На главную"><img src="/media-back.svg" alt="">Назад</a>
     </div>
     <div class="mediaMenu">
+      <button id="createFolder" hidden>+ Новая папка</button>
       <section id="drop">
         <h1>Загрузите фото и видео</h1>
         <p>Перетащите файлы сюда или выберите их на устройстве</p>
         <input id="files" type="file" accept="image/*,video/*,.heic,.heif,.mov" multiple hidden>
-        <button id="choose" disabled><svg><use href="#upload"/></svg><span>Выбрать файлы</span></button>
+        <button id="choose" disabled><svg><use href="#upload"/></svg><span>Добавить</span></button>
         <small id="limit"></small>
       </section>
       <nav aria-label="Разделы медиатеки">
         <button data-type="" aria-pressed="true">Все</button>
+        <button data-type="mine" aria-pressed="false" hidden><svg aria-hidden="true"><use href="#person"/></svg>Мои</button>
+        <button data-type="shared" aria-pressed="false" hidden><svg aria-hidden="true"><use href="#people"/></svg>Общие</button>
         <button data-type="image" aria-pressed="false">Фото</button>
         <button data-type="video" aria-pressed="false">Видео</button>
         <button data-type="trash" aria-pressed="false">Корзина</button>
@@ -100,7 +107,7 @@
     <section aria-label="Медиатека" class="library">
       <div id="libraryTools">
         <div class="toolbar">
-          <h2>Медиатека</h2><span id="count"></span>
+          <h2>Личное</h2><span id="count"></span>
           <label class="search"><svg><use href="#search"/></svg><input id="query" type="search" placeholder="Поиск по названию" aria-label="Поиск по названию"></label>
           <div class="views">
             <button data-view="grid" aria-label="Сетка" aria-pressed="true"><svg><use href="#grid"/></svg></button>
@@ -117,10 +124,7 @@
           </label>
         </div>
         <div class="folderBar">
-          <button id="up" hidden>← Назад</button><strong id="place"></strong>
           <label id="privateFilter" hidden><input type="checkbox" id="restrictedOnly"> Ограниченный доступ</label>
-          <button id="manageFolder" hidden>Настройки папки</button>
-          <button id="createFolder">+ Новая папка</button>
           <button id="trash">Корзина</button>
           <a id="adminLink" href="/admin" hidden>Участники</a>
           <button id="reloadLibrary" title="Обновить медиатеку" aria-label="Обновить медиатеку"><svg><use href="#reload"/></svg></button>
@@ -133,6 +137,7 @@
         <button id="more">Показать ещё</button>
       </div>
       <div id="empty" hidden>
+        <span class="folderArt" aria-hidden="true"></span>
         <svg viewBox="0 0 164 112" aria-hidden="true">
           <ellipse cx="80" cy="99" rx="59" ry="5" fill="#edecfa"/>
           <g transform="rotate(13 99 53)">
@@ -185,15 +190,24 @@
       <div class="actions" id="mediaActions" hidden></div>
     </aside>
   </dialog>
+  <template id="memberPicker">
+    <summary></summary>
+    <input type="search" placeholder="Поиск по имени" aria-label="Поиск по имени" autocomplete="off">
+    <div role="group"></div>
+    <small role="status"></small>
+  </template>
   <dialog class="panel" id="editor" aria-labelledby="editorTitle">
     <form class="fields" id="editForm">
       <h2 id="editorTitle"></h2>
       <label id="nameField">Название<input name="title" maxlength="180" required></label>
-      <label id="modeField">Доступ<select name="visibility">
+      <label id="modeField">Доступ к просмотру<select name="visibility">
         <option value="all">Всем в семье</option>
         <option value="restricted">Ограниченный</option>
       </select></label>
-      <label id="idsField">ID участников<textarea name="ids" placeholder="Через запятую или с новой строки" rows="3"></textarea><small id="hint"></small></label>
+      <div id="viewField" hidden>
+        <details id="viewerPicker" class="memberPicker" aria-label="Участники с правом просмотра" aria-describedby="hint"></details>
+        <small id="hint"></small>
+      </div>
       <div id="policyField">
         <label for="uploadPolicy">Кто может загружать</label>
         <select id="uploadPolicy" name="upload_policy" aria-describedby="policyHint">
@@ -201,12 +215,7 @@
           <option value="members">Все участники</option>
           <option value="selected">Выбранные</option>
         </select>
-        <details id="uploaderPicker" hidden>
-          <summary id="selection"></summary>
-          <input id="userSearch" type="search" placeholder="Поиск по имени" aria-label="Поиск по имени" autocomplete="off">
-          <div id="userChoices" role="group" aria-label="Участники с правом загрузки"></div>
-          <small id="userStatus" role="status"></small>
-        </details>
+        <details id="uploaderPicker" class="memberPicker" aria-label="Участники с правом загрузки" aria-describedby="policyHint" hidden></details>
         <small id="policyHint"></small>
       </div>
       <p id="editError" class="warning" role="alert"></p>

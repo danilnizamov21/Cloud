@@ -1,0 +1,109 @@
+.folderScreen { overflow: clip }
+.folderScreen .mediaHeading { gap: 12px }
+.folderScreen .mediaHeading h1 {
+  display: flex; align-items: center; min-width: 0; gap: 12px;
+}
+.folderScreen h1 a { color: inherit; flex: none }
+.folderScreen h1 span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+.folderScreen h1 span::before { content: "›"; margin-right: 12px; color: #d9e9fc }
+.folderScreen .mediaHeading > a { margin-left: auto }
+.folderScreen #manageFolder {
+  flex: none; height: 36px; width: 42px; border-radius: 12px;
+  background: #ffffff30; color: white; font-size: 15px; letter-spacing: 1px;
+}
+.folderScreen #manageFolder:hover { background: #176bff }
+.folderScreen #createFolder {
+  display: flex; padding: 0 4px; white-space: nowrap; color: white;
+  font-size: clamp(17px, 1.25vw, 20px);
+}
+.folderScreen #createFolder:not([hidden]) + #drop { margin-top: 10px }
+.folderScreen #createFolder:has(+ #drop:not([hidden])) { background: #ffffff29; border: 1px solid #ffffffac }
+.folderScreen #createFolder:has(+ #drop:not([hidden])):hover { background: #ffffff50 }
+.folderScreen .mediaMenu button:has(svg)::before { display: none }
+.folderScreen .mediaMenu svg { width: 25px; height: 25px; stroke-width: 1.65 }
+
+/* Используем ту же форму папки, что и на главной, с обложкой между створками. */
+.folderScreen #folders {
+  margin: 0; gap: clamp(24px, 3.2vw, 56px) clamp(12px, 1.8vw, 32px);
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, clamp(170px, 13vw, 230px)), 1fr));
+}
+.folderScreen #folders:not(:empty) + #gallery:not(:empty) { margin-top: 36px }
+.folderScreen #folders > div {
+  display: block; position: relative; container-type: inline-size;
+  background: none; border: none; padding: 0; color: white;
+}
+.folderScreen #folders a {
+  display: flex; flex-direction: column; width: 100%; padding: 5% 0 0; gap: 3px;
+  color: inherit; text-align: center; text-shadow: 0 1px 5px #003468b3;
+}
+.folderScreen .folderArt {
+  width: 80%; aspect-ratio: 1.29; margin-bottom: 5%;
+  filter: drop-shadow(0 6px 6px #0e478642);
+}
+.folderScreen .folderArt::before {
+  inset: 0; border-radius: 7cqw; background: linear-gradient(135deg,#d9ebff,#70a6ed 80%);
+  clip-path: polygon(0 0, 40% 0, 49% 13%, 100% 13%, 100% 100%, 0 100%);
+}
+.folderScreen .folderArt img {
+  position: absolute; width: 72%; height: 78%; top: -1%; left: 18%; object-fit: cover;
+  transform: rotate(6deg); border: 2cqw solid #fff; border-radius: 4cqw;
+  box-shadow: 0 1px 5px #153a7e44;
+}
+.folderScreen .folderArt::after {
+  inset: 17% 0 0; border-radius: 7cqw;
+  background: linear-gradient(165deg,#c9e5ff 0%,#aaceff 80%);
+  box-shadow: inset 0 1px 1px #fff, inset 0 -1cqw 3cqw #2860b669;
+}
+.folderScreen .folderArt:has(img)::after {
+  top: 37%; backdrop-filter: blur(7px);
+  background: linear-gradient(160deg,#d8eeffab,#acd2ffef 75%);
+}
+.folderScreen .folderArt svg {
+  position: absolute; z-index: 1; bottom: 10%; left: 9%; width: 15%; height: 20%;
+  fill: none; stroke: #2a62ad; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round;
+}
+.folderScreen #folders a:hover .folderArt { transform: translateY(-4px) }
+.folderScreen #folders a:focus-visible { outline: 3px solid white; outline-offset: 3px }
+.folderScreen #folders .folderName {
+  font-size: clamp(17px, 1.35vw, 23px); line-height: 1.25;
+  max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.folderScreen #folders small {
+  color: #f1f7ff; font-size: clamp(14px, 1vw, 17px); font-weight: 400;
+}
+.folderScreen #folders button {
+  position: absolute; right: 12%; top: 45cqw; width: 20cqw; height: 20cqw;
+  border-radius: 50%; font-size: clamp(12px, 7cqw, 18px); letter-spacing: 1px; color: #22559e;
+}
+.folderScreen #folders button:is(:hover,:focus-visible) { background: #ffffff90 }
+.folderScreen #folders button:focus-visible { outline-color: #176bff }
+
+#empty .folderArt, .folderScreen #empty > svg { display: none }
+.folderScreen #empty {
+  color: white; text-shadow: 0 1px 4px #15468680; background: none;
+  display: grid; justify-items: center; align-content: center; min-height: 78%;
+}
+.folderScreen #empty .folderArt { display: block; container-type: inline-size; width: clamp(125px,14vw,200px); margin-bottom: 12px }
+.folderScreen #empty h3 { font-size: clamp(22px,2vw,32px); font-weight: 500 }
+.folderScreen #empty p { color: #eef7ff; font-size: 16px; max-width: 40ch; text-wrap: balance }
+.folderScreen #more { color: white; background: #176bff }
+.folderScreen #pageStatus { color: white }
+
+@media (max-width: 760px) {
+  .folderScreen .mediaMenu { display: flex; flex-wrap: wrap; gap: 0 8px }
+  .folderScreen .mediaMenu nav { width: 100% }
+  .folderScreen #drop, .folderScreen #createFolder { flex: 1; min-width: 0 }
+  .folderScreen #createFolder:not([hidden]) + #drop { margin-top: 0 }
+  .folderScreen #createFolder, .folderScreen #choose { font-size: 16px; padding: 0 4px }
+  .folderScreen #folders { grid-template-columns: repeat(3,minmax(0,1fr)); gap: 22px 10px }
+  .folderScreen #folders .folderName { font-size: 16px }
+  .folderScreen #folders small { font-size: 13px }
+  .folderScreen #folders button { width: 36px; height: 36px; top: calc(55cqw - 18px) }
+  .folderScreen .mediaHeading { gap: 6px }
+  .folderScreen .mediaHeading h1:has(span) a, .folderScreen h1 span::before { display: none }
+  .folderScreen .mediaHeading h1:has(span) { font-size: 20px }
+  .folderScreen .mediaHeading > a { font-size: 19px }
+}
+@media (max-width: 540px) {
+  .folderScreen #folders { grid-template-columns: repeat(2,minmax(0,1fr)) }
+}
