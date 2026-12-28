@@ -12,6 +12,28 @@
 </head>
 <body>
   <svg class="icons" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <defs>
+      <linearGradient id="binGlass" x2=".28" y2="1">
+        <stop stop-color="#f2faff"/><stop offset=".36" stop-color="#c9e5ff"/>
+        <stop offset=".84" stop-color="#aaceff"/><stop offset="1" stop-color="#7cabe8"/>
+      </linearGradient>
+      <linearGradient id="binInset" x2="0" y2="1">
+        <stop stop-color="#649ada"/><stop offset="1" stop-color="#92bff4"/>
+      </linearGradient>
+    </defs>
+    <symbol id="bin" viewBox="0 0 80 80">
+      <path fill="url(#binGlass)" fill-opacity=".92" d="M12 24h56l-4 39q-1 11-12 11H28q-11 0-12-11Z"/>
+      <path fill="#679bdd" opacity=".53" d="M12 24h56l-.6 6h-54.8Z"/>
+      <g stroke-linecap="round" stroke-width="5.5" fill="none">
+        <path stroke="#e7f6ff" d="M27 38l2 23m11-23v24m13-24-2 23"/>
+        <path stroke="url(#binInset)" d="M27 37l2 23m11-23v24m13-24-2 23"/>
+      </g>
+      <path fill="url(#binGlass)" fill-rule="evenodd" d="M24 18v-3Q24 5 34 5h12q10 0 10 10v3h-7v-3q0-3-3-3H34q-3 0-3 3v3Z"/>
+      <rect x="6" y="16" width="68" height="11" rx="5.5" fill="url(#binGlass)"/>
+      <path d="M8 20q1-3 5-3h54" stroke="white" fill="none" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="folder" viewBox="0 0 24 24"><path d="M2 7V5a2 2 0 0 1 2-2h5l3 3h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2Z"/><path d="M2 10h20"/></symbol>
+    <symbol id="exit" viewBox="0 0 24 24"><path d="M10 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h5M9 12h12m-5-5 5 5-5 5"/></symbol>
     <symbol id="person" viewBox="0 0 24 24"><circle cx="12" cy="7" r="4"/><path d="M4 21v-1a7 7 0 0 1 7-7h2a7 7 0 0 1 7 7v1"/></symbol>
     <symbol id="lock" viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="12" rx="3"/><path d="M7 10V7a5 5 0 0 1 10 0v3M12 15v2"/></symbol>
     <symbol id="upload" viewBox="0 0 24 24"><path d="M12 16V3m-5 5 5-5 5 5M4 14v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></symbol>
@@ -33,7 +55,6 @@
         <path fill="white" d="M24 28c-1.7-1.6-9.2-6.1-9.2-11a5.1 5.1 0 0 1 9.2-3 5.1 5.1 0 0 1 9.2 3c0 4.9-7.5 9.4-9.2 11"/>
       </svg>Family Cloud
     </a>
-    <div class="account" hidden><span id="status">Подключение</span><button id="avatar" aria-label="Показать мой ID" title="Мой ID">…</button><span id="user"></span><button id="logout">Выйти</button></div>
   </div></header>
   <section id="auth" hidden aria-label="Доступ к медиатеке">
     <div class="authCover"></div>
@@ -57,13 +78,17 @@
         <div id="homePhotos"></div>
         <a class="homeEmpty" href="#media" hidden>Загрузить первые фотографии</a>
       </section>
-      <a class="homePanel homePersonal" href="#personal">
-        <span class="homeTitle">Личное</span>
-        <span class="personalArt" aria-hidden="true">
-          <span class="folderArt"></span>
-          <span class="prints"><i></i><i></i><i></i></span>
-        </span>
-      </a>
+      <section class="homePanel homePersonal" aria-label="Личное">
+        <a class="personalLink" href="#personal">
+          <span class="homeTitle">Личное</span>
+          <span class="personalArt" aria-hidden="true">
+            <span class="prints"><i></i><i></i><i></i></span>
+          </span>
+        </a>
+        <button id="homeTrash" aria-label="Корзина" title="Корзина">
+          <svg class="trashIcon" aria-hidden="true"><use href="#bin"/></svg>
+        </button>
+      </section>
       <section class="homePanel homeDirs" aria-label="Папки">
         <a class="homeTitle" href="#folders">Папки</a>
         <div id="homeFolders"></div>
@@ -73,13 +98,23 @@
   </div>
   <div id="notice" class="wrap" role="status" hidden></div>
   <main class="wrap" hidden>
-    <a class="back homeBack" href="#home">← На главную</a>
     <div class="mediaHeading">
       <h1>Медиа</h1>
       <button id="manageFolder" aria-label="Настройки папки" title="Настройки папки" hidden>•••</button>
+      <button id="selectPhotos" aria-controls="gallery" hidden>Выбрать</button>
+      <div id="selectionBar" role="group" aria-label="Выбор фотографий" hidden>
+        <button id="selectAll">Выбрать всё</button>
+        <span id="selectionCount" role="status"></span>
+        <button id="cancelSelection">Отмена</button>
+      </div>
       <a href="#home" title="На главную"><img src="/media-back.svg" alt="">Назад</a>
     </div>
     <div class="mediaMenu">
+      <div class="account" hidden>
+        <button id="avatar" aria-label="Показать мой ID" title="Мой ID">…</button>
+        <span id="user"></span>
+        <span id="status">Подключение</span>
+      </div>
       <button id="createFolder" hidden>+ Новая папка</button>
       <section id="drop">
         <h1>Загрузите фото и видео</h1>
@@ -94,6 +129,11 @@
         <button data-type="shared" aria-pressed="false" hidden><svg aria-hidden="true"><use href="#people"/></svg>Общие</button>
         <button data-type="image" aria-pressed="false">Фото</button>
         <button data-type="video" aria-pressed="false">Видео</button>
+        <button data-type="folders" aria-pressed="false" hidden><svg aria-hidden="true"><use href="#folder"/></svg>Папки</button>
+        <label id="privateFilter" title="Только файлы и папки с ограниченным доступом" hidden>
+          <input type="checkbox" id="restrictedOnly" aria-label="Ограниченный доступ">
+          <svg aria-hidden="true"><use href="#lock"/></svg>Закрытые
+        </label>
         <button data-type="trash" aria-pressed="false">Корзина</button>
         <div class="mediaOrder">
           <button id="mediaFilters" aria-controls="mediaOrderOptions" aria-expanded="false">Фильтры</button>
@@ -103,41 +143,37 @@
           </div>
         </div>
       </nav>
+      <div class="accountActions">
+        <a id="adminLink" href="/admin" hidden><svg aria-hidden="true"><use href="#people"/></svg>Участники</a>
+        <button id="logout"><svg aria-hidden="true"><use href="#exit"/></svg>Выйти</button>
+      </div>
     </div>
     <section aria-label="Медиатека" class="library">
-      <div id="libraryTools">
-        <div class="toolbar">
-          <h2>Личное</h2><span id="count"></span>
-          <label class="search"><svg><use href="#search"/></svg><input id="query" type="search" placeholder="Поиск по названию" aria-label="Поиск по названию"></label>
-          <div class="views">
-            <button data-view="grid" aria-label="Сетка" aria-pressed="true"><svg><use href="#grid"/></svg></button>
-            <button data-view="list" aria-label="Список" aria-pressed="false"><svg><use href="#list"/></svg></button>
-          </div>
+      <div id="libraryTools" hidden>
+        <label class="search"><svg aria-hidden="true"><use href="#search"/></svg><input id="query" type="search" placeholder="Поиск" aria-label="Поиск по названию"></label>
+        <label class="sort"><svg aria-hidden="true"><use href="#sort"/></svg>
+          <select id="sortBy" aria-label="Сортировка"><option value="new">Сначала новые</option><option value="old">Сначала старые</option><option value="name">По названию</option><option value="size">По размеру</option></select>
+          <svg aria-hidden="true"><use href="#down"/></svg>
+        </label>
+        <div class="views">
+          <button data-view="grid" aria-label="Сетка" aria-pressed="true"><svg><use href="#grid"/></svg></button>
+          <button data-view="list" aria-label="Список" aria-pressed="false"><svg><use href="#list"/></svg></button>
         </div>
-        <div class="filters">
-          <button data-type="" aria-pressed="true">Все</button>
-          <button data-type="image" aria-pressed="false"><svg><use href="#photo"/></svg>Фото</button>
-          <button data-type="video" aria-pressed="false"><svg><use href="#movie"/></svg>Видео</button>
-          <label class="sort"><svg><use href="#sort"/></svg>
-            <select id="sortBy" aria-label="Сортировка"><option value="new">Сначала новые</option><option value="old">Сначала старые</option><option value="name">По названию</option><option value="size">По размеру</option></select>
-            <svg><use href="#down"/></svg>
-          </label>
-        </div>
-        <div class="folderBar">
-          <label id="privateFilter" hidden><input type="checkbox" id="restrictedOnly"> Ограниченный доступ</label>
-          <button id="trash">Корзина</button>
-          <a id="adminLink" href="/admin" hidden>Участники</a>
-          <button id="reloadLibrary" title="Обновить медиатеку" aria-label="Обновить медиатеку"><svg><use href="#reload"/></svg></button>
-        </div>
+        <button id="reloadLibrary" title="Обновить медиатеку" aria-label="Обновить медиатеку"><svg><use href="#reload"/></svg></button>
       </div>
-      <div id="folders"></div>
+      <div id="folders">
+        <button id="trash" hidden>
+          <svg class="trashIcon" aria-hidden="true"><use href="#bin"/></svg>
+          Корзина
+        </button>
+      </div>
+      <div id="personalMedia" hidden><h2>Медиа</h2><span id="count"></span></div>
       <div id="gallery"></div>
       <div id="pagination" hidden>
         <span id="pageStatus" role="status"></span>
         <button id="more">Показать ещё</button>
       </div>
       <div id="empty" hidden>
-        <span class="folderArt" aria-hidden="true"></span>
         <svg viewBox="0 0 164 112" aria-hidden="true">
           <ellipse cx="80" cy="99" rx="59" ry="5" fill="#edecfa"/>
           <g transform="rotate(13 99 53)">
@@ -159,6 +195,10 @@
         <h3></h3><p></p>
       </div>
     </section>
+    <div id="selectionActions" role="group" aria-label="Действия с выбранными фото" hidden>
+      <button id="shareSelected"><svg aria-hidden="true"><use href="#people"/></svg>Изменить доступ</button>
+      <button id="trashSelected">В корзину</button>
+    </div>
   </main>
   <dialog id="viewer" aria-label="Просмотр файла">
     <div id="stage" tabindex="-1" autofocus>
@@ -199,8 +239,10 @@
   <dialog class="panel" id="editor" aria-labelledby="editorTitle">
     <form class="fields" id="editForm">
       <h2 id="editorTitle"></h2>
+      <p id="groupSummary" role="status" hidden></p>
       <label id="nameField">Название<input name="title" maxlength="180" required></label>
-      <label id="modeField">Доступ к просмотру<select name="visibility">
+      <label id="modeField">Доступ к просмотру<select name="visibility" required>
+        <option value="" disabled hidden>Выберите доступ</option>
         <option value="all">Всем в семье</option>
         <option value="restricted">Ограниченный</option>
       </select></label>

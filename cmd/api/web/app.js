@@ -31,6 +31,7 @@ let userID = '';
 const editor = $('#editor');
 const edit = $('#editForm');
 const listFolders = $('#folders');
+const personalTrash = $('#trash');
 const folderURL = '/api/v1/folders';
 let filter = '';
 let limit = 0;
@@ -41,11 +42,11 @@ const submit = $('#submitAccount');
 let registering = false;
 
 function usesMediaLayout(route = section) {
-  return route === 'media' || route === 'folders';
+  return route === 'media' || route === 'folders' || route === 'personal';
 }
 
 function currentOrder() {
-  return usesMediaLayout() ? $('#mediaOrderOptions input:checked').value : sortBy.value;
+  return section === 'personal' ? sortBy.value : $('#mediaOrderOptions input:checked').value;
 }
 
 function switchMode(register) {
@@ -64,6 +65,7 @@ function switchMode(register) {
 
 function promptLogin(error = '') {
   requestIndex++;
+  resetSelection();
   setMediaFiltersOpen(false);
   viewer.close();
   editor.close();
@@ -317,6 +319,11 @@ mediaBack.onclick = e => {
 };
 // На границе списка нажатая кнопка отключается и браузер переводит фокус на body.
 document.addEventListener('keydown', e => {
+  if (selectionMode && e.key === 'Escape' && !editor.open && mediaOrderOptions.hidden) {
+    e.preventDefault();
+    cancelSelection();
+    return;
+  }
   if (!viewer.open || editor.open || !mediaOrderOptions.hidden || e.altKey || e.ctrlKey || e.metaKey) return;
   if (e.key === 'Escape' && usesMediaLayout()) {
     e.preventDefault();
@@ -369,10 +376,92 @@ function card(item) {
   button.title = item.name;
   button.setAttribute('aria-label', item.original_name || item.name);
   button.append(thumb, title, meta);
-  button.onclick = () => show(item);
+  button.onclick = () => {
+    if (!selectionMode) return show(item);
+    if (item.type !== 'image') return;
+    if (selectedPhotos.has(item.id)) selectedPhotos.delete(item.id);
+    else selectedPhotos.add(item.id);
+    button.setAttribute('aria-checked', selectedPhotos.has(item.id));
+    updateSelectionBar();
+  };
   cards.set(item, button);
   return button;
 }
+
+let selectionMode = false;
+const selectedPhotos = new Set();
+const selectPhotos = $('#selectPhotos');
+const selectionBar = $('#selectionBar');
+const selectionActions = $('#selectionActions');
+let photoCount = 0;
+
+function updateSelectionBar() {
+  message('');
+  const n = selectedPhotos.size;
+  $('#selectionCount').textContent = 'Выбрано ' + n;
+  $('#selectAll').textContent = n === photoCount ? 'Снять выбор' : 'Выбрать всё';
+  selectionActions.hidden = !n;
+}
+
+function syncSelection() {
+  const available = section === 'media' && !trash && displayed.some(m => m.type === 'image');
+  selectPhotos.hidden = !available || selectionMode;
+  selectionBar.hidden = !selectionMode;
+  if (!selectionMode) return;
+  photoCount = 0;
+  for (const item of displayed) {
+    const button = cards.get(item);
+    if (item.type !== 'image') {
+      button.disabled = true;
+      continue;
+    }
+    photoCount++;
+    // У всей карточки одна точка фокуса. Пробел и Enter работают как клик.
+    button.setAttribute('role', 'checkbox');
+    button.setAttribute('aria-checked', selectedPhotos.has(item.id));
+  }
+  updateSelectionBar();
+}
+
+function resetSelection() {
+  if (!selectionMode) return;
+  selectionMode = false;
+  selectedPhotos.clear();
+  for (const button of gallery.children) {
+    button.disabled = false;
+    button.removeAttribute('role');
+    button.removeAttribute('aria-checked');
+  }
+  selectionActions.hidden = true;
+  choose.disabled = busy || trash;
+  syncSelection();
+}
+
+function cancelSelection() {
+  message('');
+  resetSelection();
+  selectPhotos.focus({preventScroll:true});
+}
+
+function startSelection() {
+  if (busy) return;
+  selectionMode = true;
+  choose.disabled = true;
+  setMediaFiltersOpen(false);
+  syncSelection();
+  $('#selectAll').focus();
+}
+selectPhotos.onclick = startSelection;
+$('#cancelSelection').onclick = cancelSelection;
+$('#selectAll').onclick = () => {
+  if (selectedPhotos.size === photoCount) selectedPhotos.clear();
+  else for (const m of displayed) {
+    if (m.type === 'image') selectedPhotos.add(m.id);
+  }
+  syncSelection();
+};
+$('#shareSelected').onclick = () => editSelection(false);
+$('#trashSelected').onclick = () => editSelection(true);
 
 // При переходе в другую папку или обновлении медиатеки старые ответы не применяются.
 async function loadFolderMedia(state) {
@@ -453,16 +542,43 @@ function homePhoto(item) {
   return button;
 }
 
-function folderLink(folder) {
+function folderIcon(folder, cover) {
+  const art = document.createElement('span');
+  art.className = 'folderArt';
+  if (cover) {
+    const photo = document.createElement('img');
+    photo.alt = '';
+    photo.loading = 'lazy';
+    photo.onerror = () => photo.remove();
+    photo.src = fileURL(cover, true);
+    art.append(photo);
+  }
+  const shared = folder && isShared(folder);
+  if (shared || folder?.visibility === 'restricted') {
+    const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    const use = document.createElementNS(icon.namespaceURI, 'use');
+    use.setAttribute('href', shared ? '#people' : '#lock');
+    icon.setAttribute('role', 'img');
+    icon.setAttribute('aria-label', shared ? 'Общая папка' : 'Ограниченный доступ');
+    icon.append(use);
+    art.append(icon);
+  } else {
+    art.setAttribute('aria-hidden', 'true');
+  }
+  return art;
+}
+
+$('.personalArt').prepend(folderIcon());
+$('#empty').prepend(folderIcon());
+
+function folderLink(folder, cover) {
   const link = document.createElement('a');
   link.href = '#folders/' + encodeURIComponent(folder.id);
   link.title = folder.name;
-  const icon = document.createElement('span');
-  icon.className = 'folderArt';
   const name = document.createElement('span');
   name.className = 'folderName';
   name.textContent = folder.name;
-  link.append(icon, name);
+  link.append(folderIcon(folder, cover), name);
   return link;
 }
 
@@ -478,14 +594,17 @@ function renderHome() {
   }));
   $('#homePhotos').replaceChildren(...homePhotos.values());
   homeFolderIDs = dirs.map(f => f.id);
-  $('#homeFolders').replaceChildren(...dirs.map(folderLink));
+  $('#homeFolders').replaceChildren(...dirs.map(folder => {
+    const cover = items.find(m => m.folder_id === folder.id && m.type === 'image' && !m.deleted_at);
+    return folderLink(folder, cover);
+  }));
   $('.homeMedia .homeEmpty').hidden = displayed.length > 0;
   $('.homeDirs .homeEmpty').hidden = dirs.length > 0;
 }
 
 function updateHeading(folder) {
   const heading = $('.mediaHeading h1');
-  heading.textContent = section === 'folders' ? 'Папки' : 'Медиа';
+  heading.textContent = section === 'personal' ? 'Личное' : section === 'folders' ? 'Папки' : 'Медиа';
   if (folder) {
     const root = document.createElement('a');
     root.href = '#folders';
@@ -503,33 +622,17 @@ function isShared(folder) {
 }
 
 function folderTile(folder, summary) {
-  if (folderTiles.has(folder)) return folderTiles.get(folder);
-  const tile = document.createElement('div');
-  const link = folderLink(folder);
-  const art = link.querySelector('.folderArt');
-  if (summary.cover) {
-    const cover = document.createElement('img');
-    cover.alt = '';
-    cover.loading = 'lazy';
-    cover.onerror = () => cover.remove();
-    cover.src = fileURL(summary.cover, true);
-    art.append(cover);
+  const cached = folderTiles.get(folder);
+  if (cached && cached.cover === summary.cover && cached.files === summary.files && cached.dirs === summary.dirs) {
+    return cached.tile;
   }
+  const tile = document.createElement('div');
+  const link = folderLink(folder, summary.cover);
   const meta = document.createElement('small');
   const details = [];
   if (summary.dirs) details.push(count(summary.dirs, {one:'папка', few:'папки', many:'папок'}));
   if (summary.files) details.push(count(summary.files));
   meta.textContent = details.join(' · ') || 'Пусто';
-  const shared = isShared(folder);
-  if (shared || folder.visibility === 'restricted') {
-    const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    const use = document.createElementNS(icon.namespaceURI, 'use');
-    use.setAttribute('href', shared ? '#people' : '#lock');
-    icon.setAttribute('role', 'img');
-    icon.setAttribute('aria-label', shared ? 'Общая папка' : 'Ограниченный доступ');
-    icon.append(use);
-    art.append(icon);
-  }
   link.append(meta);
   tile.append(link);
   if (folder.owner_id === userID) {
@@ -540,33 +643,38 @@ function folderTile(folder, summary) {
     settings.onclick = () => editResource(folder, true);
     tile.append(settings);
   }
-  folderTiles.set(folder, tile);
+  folderTiles.set(folder, {tile, ...summary});
   return tile;
 }
 
-function renderFolderTiles(visible) {
+function renderFolderTiles(visible, files, directories) {
   // Для обложек и счётчиков используем только уже доступные пользователю объекты.
-  const summaries = new Map(visible.map(f => [f.id, {dirs:0, files:0}]));
-  for (const f of folders) {
+  const summaries = new Map(visible.map(f => [f.id, {dirs:0, files:0, size:0}]));
+  for (const f of directories) {
     const parent = summaries.get(f.parent_id);
     if (parent) parent.dirs++;
   }
-  for (const item of items) {
+  for (const item of files) {
     const parent = summaries.get(item.folder_id);
     if (!parent) continue;
     parent.files++;
+    parent.size += item.size;
     if (!parent.cover && item.type === 'image') parent.cover = item;
   }
-  const direction = currentOrder() === 'old' ? 1 : -1;
-  visible.sort((a,b) => direction * (Date.parse(a.created_at) - Date.parse(b.created_at)));
+  const order = currentOrder();
+  if (order === 'name') visible.sort((a,b) => a.name.localeCompare(b.name, 'ru', {numeric:true}));
+  else if (order === 'size') visible.sort((a,b) => summaries.get(b.id).size - summaries.get(a.id).size);
+  else visible.sort((a,b) => (order === 'old' ? 1 : -1) * (Date.parse(a.created_at) - Date.parse(b.created_at)));
   listFolders.replaceChildren(...visible.map(f => folderTile(f, summaries.get(f.id))));
 }
 
 function render() {
   const home = section === 'home';
   const folderScreen = section === 'folders';
+  const personal = section === 'personal';
   $('main').classList.toggle('mediaScreen', usesMediaLayout());
   $('main').classList.toggle('folderScreen', folderScreen);
+  $('main').classList.toggle('personalScreen', personal);
   $('main').classList.toggle('trashTab', trash);
   $('#home').hidden = !home;
   $('main').hidden = home;
@@ -574,10 +682,10 @@ function render() {
     renderHome();
     return;
   }
-  const personal = section === 'personal';
   const onlyRestricted = personal && $('#restrictedOnly').checked;
   const mine = item => item.owner_id === userID && (!onlyRestricted || item.visibility === 'restricted');
   $('#privateFilter').hidden = !personal;
+  mediaOrder.hidden = personal;
   const term = personal ? query.value.trim().toLowerCase() : '';
   const folder = folders.find(f => f.id === current);
   if (!folder) current = null;
@@ -587,14 +695,14 @@ function render() {
   updateHeading(folder);
   $('.mediaMenu nav').setAttribute('aria-label', folderList ? 'Разделы папок' : 'Разделы медиатеки');
   mediaOrderOptions.setAttribute('aria-label', folderList ? 'По дате создания' : 'По дате загрузки');
+  const tabs = personal ? ['','image','video','folders'] :
+    folderList ? ['','mine','shared','trash'] : ['','image','video','trash'];
   for (const btn of document.querySelectorAll('.mediaMenu [data-type]')) {
     const type = btn.dataset.type;
-    btn.hidden = folderList ? type === 'image' || type === 'video' : type === 'mine' || type === 'shared';
+    btn.hidden = !tabs.includes(type);
+    btn.setAttribute('aria-pressed', type === (trash ? 'trash' : filter));
   }
-  for (const btn of document.querySelectorAll('[data-type]')) {
-    btn.setAttribute('aria-pressed', btn.dataset.type === (trash ? 'trash' : filter));
-  }
-  $('#libraryTools').hidden = usesMediaLayout();
+  $('#libraryTools').hidden = !personal;
   const writable = section === 'media' || folder?.can_upload;
   drop.hidden = !writable;
   $('#createFolder').hidden = section !== 'folders' || (!!folder && !owner);
@@ -604,18 +712,21 @@ function render() {
   $('#drop h1').textContent = folder ? 'Загрузка в «' + folder.name + '»' : 'Загрузите фото и видео';
   $('#drop p').textContent = shared ? 'Добавляйте фото и видео в формате JPEG, PNG, WebP, HEIC, MP4, MOV или WebM.' :
     'Перетащите файлы сюда или выберите их на устройстве';
+  const personalFolders = personal && (!filter || filter === 'folders');
   const visibleFolders = folders.filter(f => {
     if (!f.name.toLowerCase().includes(term)) return false;
-    if (personal) return mine(f);
+    if (personal) return personalFolders && mine(f);
     if (folderList && filter === 'mine') return f.owner_id === userID;
     if (folderList && filter === 'shared') return isShared(f);
     return trash || (folderScreen && !filter && f.parent_id === current);
   });
-  if (folderScreen) renderFolderTiles(visibleFolders);
-  else listFolders.replaceChildren(...visibleFolders.map(folderCard));
-  let source = items;
-  if (folderList) source = [];
-  else if (personal) source = items.filter(mine);
+  let source = personal ? items.filter(mine) : items;
+  listFolders.classList.toggle('folderGrid', folderScreen || personal);
+  if (folderScreen || personalFolders) renderFolderTiles(visibleFolders, source, personal ? folders.filter(mine) : folders);
+  else listFolders.replaceChildren(...visibleFolders.map(trashedFolderCard));
+  if (personalFolders) listFolders.prepend(personalTrash);
+  personalTrash.hidden = !personalFolders;
+  if (folderList || filter === 'folders') source = [];
   else if (folder) source = items.filter(m => m.folder_id === current);
   if (folder) source = folderContents(folder, source);
   else page = null;
@@ -631,10 +742,11 @@ function render() {
   if (order === 'old') shown.reverse();
   if (order === 'size') shown.sort((a,b) => b.size - a.size);
   if (order === 'name') shown.sort((a,b) => a.name.localeCompare(b.name, 'ru', { numeric:true }));
-  $('#count').hidden = folderList;
+  $('#personalMedia').hidden = !personal || !shown.length;
   $('#count').textContent = (pending ? 'Показано ' : '') + count(shown.length);
   displayed = shown;
   gallery.replaceChildren(...shown.map(card));
+  syncSelection();
   if (viewer.open) {
     if (displayed.some(m => m.id === viewing)) updateNavigation();
     else viewer.close();
@@ -649,13 +761,16 @@ function render() {
       'Нажмите «Новая папка», чтобы создать первую папку.') : writable ? 'Добавьте фото или видео в эту папку.' : '';
     return;
   }
-  $('#empty h3').textContent = term || filter ? 'Ничего не найдено' : trash ? 'Корзина пуста' : 'Нет личных файлов';
-  $('#empty p').textContent = term || filter ? 'Измените запрос или выберите другой фильтр.' :
-    trash ? 'Здесь появятся удалённые фото, видео и папки.' :
-    onlyRestricted ? 'Снимите фильтр ограниченного доступа.' : 'Здесь появятся ваши фото и видео.';
+  $('#empty h3').textContent = trash ? 'Корзина пуста' : term ? 'Ничего не найдено' :
+    filter === 'folders' ? 'Папок пока нет' : filter === 'image' ? 'Фото пока нет' :
+    filter === 'video' ? 'Видео пока нет' : 'Нет личных файлов';
+  $('#empty p').textContent = trash ? 'Здесь появятся удалённые фото, видео и папки.' :
+    onlyRestricted ? 'Снимите фильтр «Закрытые».' : term ? 'Попробуйте другое название.' :
+    filter ? 'Выберите «Все», чтобы увидеть остальные файлы.' : 'Здесь появятся ваши фото и видео.';
 }
 
 async function select(type) {
+  if (type !== filter) resetSelection();
   if (usesMediaLayout()) viewer.close();
   if (section === 'folders' && type === 'trash') return openTrash();
   library.scrollTop = 0;
@@ -706,7 +821,11 @@ document.addEventListener('pointerdown', e => {
 query.oninput = render;
 sortBy.onchange = render;
 
-$('#restrictedOnly').onchange = render;
+$('#restrictedOnly').onchange = () => {
+  viewer.close();
+  library.scrollTop = 0;
+  render();
+};
 
 async function refresh(tab) {
   const request = ++requestIndex;
@@ -723,6 +842,7 @@ async function refresh(tab) {
   const [data, directory] = await Promise.all([res.json(), dirs.json()]);
   if (request !== requestIndex) return;
   if (route === 'trash') history.replaceState(null, '', '#media');
+  resetSelection();
   const nextFolder = target === 'folders' && folderID ?
     directory.find(f => encodeURIComponent(f.id) === folderID)?.id || null : null;
   if (section !== target || current !== nextFolder) {
@@ -731,7 +851,7 @@ async function refresh(tab) {
     }
     setMediaFiltersOpen(false);
     library.scrollTop = 0;
-    gallery.classList.toggle('list', !usesMediaLayout(target) && $('[data-view="list"]').getAttribute('aria-pressed') === 'true');
+    gallery.classList.toggle('list', target === 'personal' && $('[data-view="list"]').getAttribute('aria-pressed') === 'true');
   }
   section = target;
   trash = showTrash;
@@ -745,12 +865,13 @@ async function refresh(tab) {
   userID = data.user_id;
   $('#adminLink').hidden = data.role !== 'admin';
   $('#auth').hidden = true;
-  $('.account').hidden = false;
+  $('.account').hidden = target !== 'personal';
   items = data.items;
   limit = data.limit;
   $('#status').textContent = 'На связи';
   $('#status').classList.add('online');
   $('#user').textContent = data.display_name;
+  $('#user').title = data.display_name;
   $('#avatar').textContent = data.display_name.slice(0,1).toUpperCase();
   $('#limit').textContent = 'До ' + size(limit) + ' на файл';
   choose.disabled = busy || trash;
@@ -803,6 +924,7 @@ async function upload(batch) {
   if (busy || choose.disabled || drop.hidden || !batch.length) return;
   const parent = current;
   busy = true;
+  selectPhotos.disabled = true;
   $('#logout').disabled = true;
   choose.disabled = true;
   const errors = [];
@@ -816,6 +938,7 @@ async function upload(batch) {
     } catch (e) {
       if (!$('#auth').hidden) {
         busy = false;
+        selectPhotos.disabled = false;
         $('#logout').disabled = false;
         message('');
         return;
@@ -838,6 +961,7 @@ async function upload(batch) {
   }
   message(['Загружено ' + done + ' из ' + batch.length, ...errors].join('\n'), errors.length > 0);
   busy = false;
+  selectPhotos.disabled = false;
   $('#logout').disabled = false;
   choose.disabled = trash;
 }
@@ -872,6 +996,7 @@ function navigate(id) {
 window.addEventListener('hashchange', () => openSection());
 async function openSection(tab = '') {
   if (!userID) return;
+  resetSelection();
   viewer.close();
   editor.close();
   page = null;
@@ -886,38 +1011,29 @@ async function openSection(tab = '') {
   }
 }
 
-function folderCard(folder) {
+function trashedFolderCard(folder) {
   const row = document.createElement('div');
   const open = document.createElement('button');
   const label = document.createElement('span');
   label.textContent = folder.name;
-  open.append(label);
-  if (!trash && folder.upload_policy !== 'owner') {
-    const badge = document.createElement('small');
-    const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    const use = document.createElementNS(icon.namespaceURI, 'use');
-    use.setAttribute('href', '#people');
-    icon.append(use);
-    badge.textContent = folder.can_upload ? 'Общая папка' : 'Только просмотр';
-    badge.prepend(icon);
-    open.append(badge);
-  }
+  label.className = 'folderName';
+  open.append(folderIcon(), label);
   open.title = folder.name;
-  open.disabled = trash;
-  open.onclick = () => navigate(folder.id);
+  open.disabled = true;
   row.append(open);
   if (folder.owner_id === userID) {
     const settings = document.createElement('button');
-    settings.textContent = trash ? 'Восстановить' : '•••';
-    settings.setAttribute('aria-label', (trash ? 'Восстановить ' : 'Настроить ') + folder.name);
-    settings.onclick = () => trash ? move(folder,true) : editResource(folder,true);
+    settings.textContent = 'Восстановить';
+    settings.setAttribute('aria-label', 'Восстановить ' + folder.name);
+    settings.onclick = () => move(folder,true);
     row.append(settings);
   }
   return row;
 }
 
 $('#avatar').onclick = () => window.prompt('Ваш ID для доступа к файлам',userID);
-$('#trash').onclick = openTrash;
+personalTrash.onclick = openTrash;
+$('#homeTrash').onclick = openTrash;
 function openTrash() {
   if (busy) return;
   history.pushState(null, '', '#media');
@@ -943,7 +1059,9 @@ async function change(url, method, body) {
       404:'Объект не найден.',
       409:'Сначала восстановите родительскую папку или обновите страницу.'
     };
-    throw new Error(reasons[res.status] || 'Изменения не сохранены.');
+    const error = new Error(reasons[res.status] || 'Изменения не сохранены.');
+    error.status = res.status;
+    throw error;
   }
 }
 
@@ -1044,7 +1162,7 @@ function memberPicker(picker, initial, getMembers) {
   return {load, ids: () => [...selected].sort()};
 }
 
-function editResource(item,isFolder) {
+function prepareEditor(item, isFolder, group = null) {
   const name = edit.elements.title;
   const visibility = edit.elements.visibility;
   const policy = edit.elements.upload_policy;
@@ -1057,7 +1175,11 @@ function editResource(item,isFolder) {
   }
   const viewers = memberPicker($('#viewerPicker'), item?.allowed_user_ids, getMembers);
   const uploaders = memberPicker($('#uploaderPicker'), item?.upload_user_ids, getMembers);
-  $('#editorTitle').textContent = !item ? 'Новая папка' : isFolder ? 'Настройки папки' : 'Доступ к файлу';
+  $('#groupSummary').hidden = !group;
+  $('#modeField').hidden = visibility.disabled = !!group?.remove;
+  $('#saveEdit').textContent = group?.remove ? 'В корзину' : group ? 'Применить' : 'Сохранить';
+  $('#editorTitle').textContent = group ? (group.remove ? 'Переместить в корзину?' : 'Доступ к фотографиям') :
+    !item ? 'Новая папка' : isFolder ? 'Настройки папки' : 'Доступ к файлу';
   $('#nameField').hidden = name.disabled = !isFolder;
   name.value = item?.name || '';
   $('#policyField').hidden = policy.disabled = !isFolder;
@@ -1072,14 +1194,15 @@ function editResource(item,isFolder) {
     if (policy.value === 'selected') uploaders.load();
   };
   policy.onchange();
-  visibility.value = item?.visibility || 'all';
-  const nested = isFolder ? (item ? item.parent_id : current) : item.folder_id;
-  visibility.options[0].textContent = !nested ? 'Всем в семье' :
-    isFolder ? 'Всем, кто видит родительскую папку' : 'Всем, кто видит папку';
+  visibility.value = group ? '' : item?.visibility || 'all';
+  const nested = isFolder ? (item ? item.parent_id : current) : item?.folder_id;
+  visibility.querySelector('[value=all]').textContent = group?.inFolder ? 'Всем с учётом доступа к папкам' :
+    !nested ? 'Всем в семье' : isFolder ? 'Всем, кто видит родительскую папку' : 'Всем, кто видит папку';
   $('#hint').textContent = isFolder ?
     'Участники, которым вы разрешите загрузку, также получат доступ к просмотру.' :
-    item.folder_id ? 'Для просмотра нужен доступ к папке. Если никого не выбрать, действует список участников папки.' :
-    'Если никого не выбрать, файл будете видеть только вы.';
+    group?.inFolder ? 'Участникам нужен доступ к папкам. Без выбора действуют списки папок, а фото вне папок видите только вы.' :
+    nested ? 'Для просмотра нужен доступ к папке. Если никого не выбрать, действует список участников папки.' :
+    'Если никого не выбрать, доступ будет только у вас.';
   visibility.onchange = () => {
     $('#viewField').hidden = visibility.value !== 'restricted';
     if (visibility.value === 'restricted') viewers.load();
@@ -1089,6 +1212,14 @@ function editResource(item,isFolder) {
   $('#remove').textContent = 'В корзину';
   $('#remove').onclick = () => move(item,true);
   $('#editError').textContent = '';
+  const sharing = () => ({visibility:visibility.value, allowed_user_ids:visibility.value === 'restricted' ? viewers.ids() : []});
+  return {sharing, uploaders};
+}
+
+function editResource(item,isFolder) {
+  const {sharing:readSharing, uploaders} = prepareEditor(item, isFolder);
+  const name = edit.elements.title;
+  const policy = edit.elements.upload_policy;
   edit.onsubmit = async e => {
     e.preventDefault();
     $('#saveEdit').disabled = true;
@@ -1097,7 +1228,7 @@ function editResource(item,isFolder) {
     const nextPolicy = policy.value;
     const uploadIDs = nextPolicy === 'selected' ? uploaders.ids() : [];
     const upload = {upload_policy:nextPolicy, upload_user_ids:uploadIDs};
-    const sharing = {visibility:visibility.value, allowed_user_ids:visibility.value === 'restricted' ? viewers.ids() : []};
+    const sharing = readSharing();
     try {
       if (!item) {
         await change(folderURL,'POST',{name:name.value, parent_id:current, ...upload, ...sharing});
@@ -1142,4 +1273,68 @@ function editResource(item,isFolder) {
     }
   };
   editor.showModal();
+}
+
+function editSelection(remove) {
+  const own = displayed.filter(m => m.type === 'image' && selectedPhotos.has(m.id) && m.owner_id === userID);
+  const skipped = selectedPhotos.size - own.length;
+  if (!own.length) {
+    message('Выбраны только чужие фото. Изменять их может только владелец.');
+    return;
+  }
+  const {sharing} = prepareEditor(null, false, {remove, inFolder:own.some(m => m.folder_id)});
+  const summary = $('#groupSummary');
+  summary.textContent = (remove ? 'Выбрано ' + own.length + ' ваших фото.' :
+    'Новые настройки заменят прежние для ' + own.length + ' фото.') +
+    (skipped ? ' Чужие фото (' + skipped + ') останутся без изменений.' : '');
+  edit.onsubmit = async e => {
+    e.preventDefault();
+    if (edit.inert) return;
+    const settings = remove ? undefined : sharing();
+    edit.inert = true;
+    editor.oncancel = event => event.preventDefault();
+    const failed = new Set();
+    let forbidden = 0;
+    try {
+      for (const [i, item] of own.entries()) {
+        if (!selectionMode || item.owner_id !== userID) return;
+        summary.textContent = 'Обработка ' + (i + 1) + ' из ' + own.length;
+        const url = resourceURL(item, false);
+        try {
+          if (remove) await change(url, 'DELETE');
+          else await change(url + '/visibility', 'PATCH', settings);
+          if (remove) homePhotos.delete(item.id);
+        } catch (err) {
+          if (!userID) return;
+          failed.add(item.id);
+          if (err.status === 403) forbidden++;
+        }
+      }
+      if (!selectionMode) return;
+      const report = [(remove ? 'Перемещено в корзину — ' : 'Доступ изменён — ') + (own.length - failed.size)];
+      if (skipped) report.push('пропущено чужих — ' + skipped);
+      if (forbidden) report.push('нет прав (403) — ' + forbidden);
+      if (failed.size > forbidden) report.push('ошибок — ' + (failed.size - forbidden));
+      resetSelection();
+      try {
+        await refresh();
+      } catch {
+        report.push('не удалось обновить список');
+      }
+      if (!editor.open || section !== 'media' || trash) return;
+      editor.close();
+      // После частичной ошибки оставляем выбранными только доступные для повтора фото.
+      for (const m of displayed) {
+        if (failed.has(m.id) && m.owner_id === userID) selectedPhotos.add(m.id);
+      }
+      if (selectedPhotos.size) startSelection();
+      message(report.join(' · '));
+      if (!selectPhotos.hidden) selectPhotos.focus({preventScroll:true});
+    } finally {
+      edit.inert = false;
+      editor.oncancel = null;
+    }
+  };
+  editor.showModal();
+  if (remove) $('#cancelEdit').focus();
 }

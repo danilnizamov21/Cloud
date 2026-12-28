@@ -15,19 +15,15 @@ button,a { display: inline-flex; align-items: center; justify-content: center; g
 button:hover,a:hover { color: var(--accent) }
 button:disabled { opacity: .6; cursor: default }
 :focus-visible { outline: 3px solid #9886ff; outline-offset: 3px }
-[hidden],.icons { display: none !important }
+[hidden] { display: none !important }
+.icons { position: absolute; width: 0; height: 0; overflow: hidden }
 button svg,label svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round }
 .wrap { width: min(1120px, 90%); margin: auto }
 header { background: white; border-bottom: 1px solid #e8eaf4 }
-.bar,.brand,.account,.toolbar,.filters,.search,.sort,.views,.dialogBar { display: flex; align-items: center }
+.bar,.brand,.toolbar,.dialogBar { display: flex; align-items: center }
 .bar { height: 76px; justify-content: space-between }
 .brand { font-size: 22px; font-weight: 750; letter-spacing: -.8px; gap: 10px }
 .brand svg { width: 43px }
-.account { gap: 10px; font-weight: 600; font-size: 14px }
-#status { font-size: 13px; font-weight: 450; color: var(--muted); margin-right: 10px; padding-right: 21px; border-right: 1px solid var(--line) }
-#status::before { content: ""; display: inline-block; vertical-align: 1px; border-radius: 50%; width: 8px; height: 8px; background: #e89f45; margin-right: 8px }
-#status.online::before { background: #26be87 }
-#avatar { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; color: #5747cb; background: #e7e3ff; font-size: 16px }
 #drop {
   text-align: center; border-radius: 24px; margin: 34px 0 0; padding: 41px 20px 34px;
   background: #ece9ff url(/landscape.svg) center / 100% 100% no-repeat;
@@ -45,22 +41,7 @@ h1 { font-size: clamp(26px, 3vw, 36px); letter-spacing: -1.2px; line-height: 1.2
 .library { margin: 37px 0 80px }
 .toolbar { gap: 14px }
 h2 { font-size: 28px; letter-spacing: -.8px }
-#count { font-size: 14px; color: var(--muted); margin-right: auto }
-.search,.views { border: 1px solid var(--line); background: white; border-radius: 12px; height: 42px; color: var(--muted) }
-.search { padding: 0 13px; gap: 9px; width: 255px }
-.search input { font-size: 14px; width: 100%; min-width: 0; color: #20233c; outline: none }
-.search input::placeholder { color: #888fa6 }
-.search:focus-within { border-color: var(--accent) }
-.views { padding: 4px; gap: 3px }
-.views button { width: 35px; height: 32px; border-radius: 8px }
 [aria-pressed=true] { color: var(--accent); background: #efedff }
-.filters { margin: 21px 0 0; padding-bottom: 18px; border-bottom: 1px solid var(--line); gap: 7px; color: #60677f; font-size: 14px }
-.filters button { height: 36px; padding: 0 15px; border-radius: 18px; gap: 7px }
-.filters button[aria-pressed=true] { background: #e9e6ff; color: #5643d9; font-weight: 600 }
-.filters svg { width: 17px; height: 17px }
-.sort { position: relative; margin-left: auto }
-.sort svg { position: absolute; pointer-events: none }
-.sort svg:last-child { right: 0; width: 15px }
 select { appearance: none; padding: 7px 18px 7px 25px; text-align: center; field-sizing: content }
 #empty { text-align: center; padding: 56px 0 0 }
 #empty svg { width: 142px }
@@ -170,7 +151,6 @@ body:has(#viewer[open]) { overflow:hidden }
   .bar { height: 64px }
   .brand { font-size: 19px; gap: 7px }
   .brand svg { width: 35px }
-  #status { display: none }
   #drop { margin-top: 20px; padding: 28px 8px 42px; background-size: 100% 44%; border-radius: 18px }
   h1 { font-size: clamp(20px,6.1vw,26px); letter-spacing: -.7px }
   #drop p { font-size: 14px; margin: 8px auto 18px; max-width: 240px }
@@ -179,14 +159,6 @@ body:has(#viewer[open]) { overflow:hidden }
   .library { margin-top: 24px }
   .toolbar { flex-wrap: wrap; gap: 8px }
   h2 { font-size: 23px }
-  #count { font-size: 12px }
-  .search { order: 1; width: 100%; margin-top: 8px }
-  .filters { margin-top: 14px; gap: 1px; padding-bottom: 12px }
-  .filters button { padding: 0 12px }
-  .sort { width: 36px; justify-content: center }
-  .sort select { width: 100%; padding: 0; height: 36px; opacity: 0 }
-  .sort svg:last-child { display: none }
-  .sort:focus-within { outline: 2px solid var(--accent) }
   #empty { padding: 36px 0 }
   #empty svg { width: 110px }
   #gallery { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px }
@@ -217,12 +189,7 @@ body:has(#viewer[open]) { overflow:hidden }
 #submitAccount { color: white; background: var(--accent); height: 46px; font-weight: 600; margin-top: 4px }
 #submitAccount:hover { background: #5140d5 }
 #authError { color: #aa382c; font-size: 14px }
-#logout { color: var(--accent); margin-left: 8px; padding: 7px 10px }
-#logout:hover { background: #eeecff }
-#user { max-width: 24vw; text-overflow: ellipsis; overflow: hidden; white-space: nowrap }
 @media(max-width:540px) {
-  #user { display: none }
-  #logout { margin: 0; padding: 6px 0 }
   #accountForm { padding: 22px 18px }
   .authCover { height: 88px }
 }
@@ -230,29 +197,28 @@ body:has(#viewer[open]) { overflow:hidden }
 a { color: var(--accent); text-decoration: none }
 .brand { color: inherit }
 #drop h1,#place { overflow-wrap: anywhere }
-.folderBar,.actions,#folders>div { display: flex; align-items: center; gap: 10px }
-.folderBar { flex-wrap: wrap; margin-top: 18px; font-size: 14px }
+.actions,#folders>div { display: flex; align-items: center; gap: 10px }
 #place { margin-right: auto }
 #place:empty { display:none }
-#createFolder,#manageFolder,#more,#up,.back,#trash,#adminLink,#reloadLibrary,.actions button {
+#createFolder,#manageFolder,#more,.back,.actions button {
   color: #5545c4; padding: 8px 13px; background: #edeaff; border-radius: 10px
 }
-#trash { margin-left: auto }
-#trash,#adminLink,#reloadLibrary,.back { color: #555b75; background: white; border: 1px solid var(--line) }
-#reloadLibrary { padding:9px }
+.back { color: #555b75; background: white; border: 1px solid var(--line) }
 #more { padding:11px 26px; font-weight:600 }
 #more:hover { background:#e1dcff }
-.folderBar :is(button,a):hover,.actions button:hover,.back:hover { color: var(--accent); background: #e6e2ff }
+.actions button:hover,.back:hover { color: var(--accent); background: #e6e2ff }
 #folders { display: grid; grid-template-columns: repeat(auto-fill,minmax(225px,1fr)); gap: 12px }
 #folders:not(:empty) { margin-top: 18px }
 #folders>div { min-width: 0; padding: 7px 12px; background: white; border: 1px solid var(--line); border-radius: 13px }
-#folders button:first-child { flex:1; display:grid; grid-template-columns:25px minmax(0,1fr); gap:1px 11px; min-width:0; text-align:left; padding:7px 0; font-weight:600; min-height:46px }
-#folders button:first-child::before { content:''; grid-row:1 / span 2; width:25px; height:20px; background:#9385f8; border-radius:3px; clip-path:polygon(0 0,39% 0,53% 16%,100% 16%,100% 100%,0 100%) }
-#folders button:first-child span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
-#folders button:first-child span:only-child { grid-row:span 2 }
+#folders > div > button:first-child { flex:1; display:grid; grid-template-columns:var(--folder-size,36px) minmax(0,1fr); gap:1px 11px; min-width:0; text-align:left; padding:7px 0; font-weight:600; min-height:46px }
+#folders button .folderArt { grid-row:1 / span 2; width:100% }
+#folders button .folderName { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+#folders button .folderName:last-child { grid-row:span 2 }
 #folders small { display:flex; align-items:center; gap:5px; color:#594bc1; font-size:12px; font-weight:500 }
 #folders small svg { width:15px; height:15px }
 #folders button+button { color: var(--accent); padding: 8px 6px; font-size:14px }
+
+.trashIcon { width: var(--folder-size); height: var(--folder-size); flex: none; stroke: none }
 .actions { justify-content:flex-end; flex-wrap:wrap }
 #mediaActions { margin-top:12px }
 .actions #remove,.actions #trashMedia { color:#a43844; background:#fff0f2; margin-right:auto }
@@ -280,8 +246,7 @@ td:last-child { color:var(--muted); font-family:monospace; user-select:all }
 summary { cursor:pointer }
 #access { margin-top:14px }
 @media(max-width:600px) {
-  .folderBar { gap:5px; font-size:13px }
-  .folderBar :is(button,a),.back { padding:7px 9px; font-size:13px }
+  .back { padding:7px 9px; font-size:13px }
   .panel { padding:18px }
   #place:not(:empty) { flex:1 1 90px }
   .actions button { font-size:13px; padding:8px }
@@ -295,6 +260,10 @@ summary { cursor:pointer }
   font-family: "Inter Media", system-ui, sans-serif;
 }
 #editor::backdrop { background: #092d644d; backdrop-filter: blur(5px) }
+#editor:has(#groupSummary:not([hidden])) {
+  background: #eef6fff0; backdrop-filter: blur(20px); box-shadow: 0 8px 36px #083a7840;
+}
+#groupSummary { font-size: 15px; color: #284f81 }
 #editorTitle {
   color: white; background: #6eaafa; font-weight: 500; font-size: 24px;
   margin: calc(-1 * var(--inset)) calc(-1 * var(--inset)) 4px;
@@ -349,13 +318,21 @@ body:has(#home:not([hidden])) > header { display:none }
 }
 .homeMedia { grid-column:1/-1; margin-bottom:2.19cqw }
 .homeGrid a { color:inherit; border-radius:0 }
-.homeGrid .homePersonal { border-radius:4.48cqw }
+.homePersonal { position:relative }
+.personalLink { display:flex; flex-direction:column; align-items:stretch; gap:0 }
+.personalLink::after { content:""; position:absolute; inset:0 }
+#homeTrash {
+  position:relative; align-self:center; --folder-size:10cqw;
+  margin:auto; border-radius:2cqw;
+}
+#homeTrash:hover { background:#ffffff1a }
+#homeTrash:focus-visible { outline-offset:2px }
 .homeTitle {
   display:flex; align-items:center; justify-content:flex-start; flex:none; height:7.87cqw;
   padding:0 2.49cqw; background:#76b1fd; font-size:clamp(20px,3.187cqw,32px); line-height:1;
   font-weight:500; -webkit-text-stroke:.015em; box-shadow:0 5px 16px #a5ceff26
 }
-.homeTitle:hover,.homePersonal:hover .homeTitle { background:#6ba8f8 }
+.homeTitle:hover,.personalLink:hover .homeTitle { background:#6ba8f8 }
 .homeGrid :focus-visible { outline:3px solid white; outline-offset:-4px }
 #homePhotos,#homeFolders,.personalArt { display:flex; align-items:flex-start }
 #homePhotos { padding:4.08cqw 1.89cqw 0; gap:1.96cqw }
@@ -371,21 +348,10 @@ body:has(#home:not([hidden])) > header { display:none }
   font-size:clamp(13px,1.594cqw,16px); line-height:1.3; font-weight:400
 }
 #homeFolders .folderName { max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
-.folderArt {
-  display:block; position:relative; width:13.65cqw; aspect-ratio:137/122;
-  --front:#b1d4ff; transition:transform .18s ease
-}
-.folderArt::before {
-  content:""; position:absolute; inset:0 44% 15% 0; border-radius:1.45cqw .8cqw 0 0;
-  background:#badcff; box-shadow:inset 1px 1px #fff
-}
-.folderArt::after {
-  content:""; position:absolute; inset:14.75% 0 0; border-radius:1.45cqw;
-  background:var(--front); box-shadow:inset 0 -.22cqw .88cqw #174d9b91
-}
-#homeFolders a:hover .folderArt,.homePersonal:hover .folderArt { transform:translateY(-3px) }
+#homeFolders .folderArt { width: 13.65cqw }
+#homeFolders a:hover .folderArt,.personalLink:hover .folderArt,#homeTrash:hover .trashIcon { transform:translateY(-3px) }
 .personalArt { padding:2.99cqw 2.19cqw 0; justify-content:space-between }
-.personalArt .folderArt { width:9.96cqw; --front:#aaceff }
+.personalArt .folderArt { width:10.7cqw }
 .prints { position:relative; display:block; width:11.55cqw; aspect-ratio:116/89 }
 .prints i { position:absolute; width:47%; height:73%; top:13%; left:11%; background:#badcff; transform:rotate(-30deg) }
 .prints i:nth-child(2) { left:31%; top:9%; transform:rotate(-15deg) }
@@ -393,28 +359,24 @@ body:has(#home:not([hidden])) > header { display:none }
 .prints i::before { content:""; position:absolute; inset:10% 15% 29%; background:#30579d; box-shadow:inset 0 0 .95cqw #8cb8f7 }
 .homeGrid .homeEmpty { margin:auto; align-self:center; font-size:clamp(15px,2cqw,20px); text-decoration:underline; text-underline-offset:4px; padding:14px }
 #homePhotos:empty,#homeFolders:empty { display:none }
-.homeBack { margin-top:20px }
-#privateFilter { display:flex; align-items:center; gap:7px; cursor:pointer }
-#restrictedOnly { width:17px; height:17px; accent-color:var(--accent) }
 @media(max-width:680px) {
   .homeGrid { width:92vw; grid-template-columns:35fr 62fr; column-gap:3% }
   .homePanel { height:auto; min-height:52cqw; border-radius:6cqw }
-  .homeGrid .homePersonal { border-radius:6cqw }
   .homeTitle { height:clamp(48px,12cqw,60px); padding:0 4cqw }
   .homeMedia { margin-bottom:3cqw }
   #homePhotos { flex-wrap:wrap; gap:2.5cqw; padding:4cqw }
   #homePhotos button { flex-basis:calc((100% - 5cqw)/3); font-size:12px }
-  .personalArt { padding:5cqw; flex-direction:column; gap:4cqw; align-items:center }
+  .personalArt { padding:4cqw 5cqw 0; flex-direction:column; gap:3cqw; align-items:center }
+  #homeTrash { --folder-size: max(44px,16cqw); margin:3cqw auto 4cqw; border-radius:3cqw }
   .personalArt .folderArt,.prints { width:17cqw }
   #homeFolders { padding:3cqw; flex-direction:column; gap:2cqw }
   #homeFolders a { flex-direction:row; width:100%; justify-content:flex-start; gap:3cqw; font-size:15px; min-height:44px }
   #homeFolders .folderArt { flex:none; width:12cqw }
-  .folderArt::after { border-radius:2cqw }
   .homeEmpty { text-align:center }
 }
 @media(max-height:500px) and (min-width:681px) {
   .homeGrid { width:min(92vw,720px) }
 }
 @media(prefers-reduced-motion:reduce) {
-  #homePhotos img,.folderArt { transition:none }
+  #homePhotos img { transition:none }
 }
